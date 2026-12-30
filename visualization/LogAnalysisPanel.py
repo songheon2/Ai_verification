@@ -41,6 +41,8 @@ main.dashboard-layout>#llm-analysis-panel{min-width:0;scroll-margin-top:var(--an
 @media(max-width:1079px){main.dashboard-layout>#llm-analysis-panel{grid-row:1}}
 #llm-analysis-panel [hidden]{display:none!important}
 #llm-analysis-panel .llm-controls{display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin:12px 0}
+#llm-analysis-panel .llm-scope-row{display:flex;flex-basis:100%;align-items:end;gap:inherit;min-width:0}
+#llm-analysis-panel .llm-scope-row>label{min-width:0}
 #llm-analysis-panel .llm-mechanism-field{display:flex;flex-direction:column;gap:4px;min-width:0;max-width:100%;font-size:14px}
 #llm-analysis-panel .llm-mechanism-tabs{display:flex;flex-wrap:wrap;gap:3px;padding:3px;border:1px solid #64748b;border-radius:9px;background:#16243a}
 #llm-analysis-panel .llm-mechanism-tab{min-height:30px;border:0;border-radius:6px;padding:6px 10px;background:transparent;color:#cbd5e1;font-size:13px;white-space:nowrap}
@@ -72,7 +74,10 @@ main.dashboard-layout>#llm-analysis-panel{min-width:0;scroll-margin-top:var(--an
 <div class="llm-controls">
 <label id="llm-model-label" hidden>모델<select id="llm-model"></select></label>
 <label id="llm-effort-label" hidden>추론 강도<select id="llm-effort"><option value="low">낮음</option></select></label>
+<div class="llm-scope-row">
 <label>분석 항목<select id="llm-topic"><option value="all">전체</option><option value="dpll">DPLL / Theory</option><option value="simplex">Simplex</option><option value="relu">ReLU 분기 이력</option><option value="tree">ReLU 탐색 트리</option><option value="mechanisms">Mechanisms</option></select></label>
+<label>Round<select id="llm-round"><option value="">전체 Round</option></select></label>
+</div>
 <div id="llm-mechanism-label" class="llm-mechanism-field" hidden><span>기법</span><div class="llm-mechanism-tabs" role="radiogroup" aria-label="Mechanisms 기법 선택">
 <button id="llm-mechanism-all" class="llm-mechanism-tab" type="button" role="radio" aria-checked="true" tabindex="0" data-mechanism="all">전체</button>
 <button class="llm-mechanism-tab" type="button" role="radio" aria-checked="false" tabindex="-1" data-mechanism="bounds">경계 유도</button>
@@ -80,7 +85,6 @@ main.dashboard-layout>#llm-analysis-panel{min-width:0;scroll-margin-top:var(--an
 <button class="llm-mechanism-tab" type="button" role="radio" aria-checked="false" tabindex="-1" data-mechanism="numeric">부동소수점</button>
 <button class="llm-mechanism-tab" type="button" role="radio" aria-checked="false" tabindex="-1" data-mechanism="underapprox">과소근사</button>
 </div></div>
-<label>Round<select id="llm-round"><option value="">전체 Round</option></select></label>
 <label id="llm-call-label" hidden>Simplex call<input id="llm-call" list="llm-call-list" placeholder="simplex-123"><datalist id="llm-call-list"></datalist></label>
 <label id="llm-layer-label" hidden>Layer<select id="llm-layer"><option value="">전체 Layer</option></select></label>
 <label id="llm-neuron-label" hidden>Neuron<select id="llm-neuron"><option value="">전체 Neuron</option></select></label>
@@ -101,7 +105,7 @@ main.dashboard-layout>#llm-analysis-panel{min-width:0;scroll-margin-top:var(--an
 <div id="llm-snapshot" class="llm-state"></div><div id="llm-new-records" class="llm-state"></div>
 </details>
 <div id="llm-progress" role="status" class="llm-state"></div>
-<div class="llm-report"><div class="llm-report-header"><span class="llm-report-title">분석 결과</span><span id="llm-result-tag" class="llm-result-tag">대기</span><button id="llm-copy" class="llm-button llm-copy" type="button" disabled>원문 복사</button><button id="llm-fullscreen" class="llm-button llm-expand" type="button" aria-haspopup="dialog" disabled>전체 화면 보기</button></div><article id="llm-result" class="llm-result" aria-label="Markdown 분석 보고서">분석할 항목을 선택하세요.</article></div>
+<div class="llm-report"><div class="llm-report-header"><span class="llm-report-title">분석 결과</span><span id="llm-result-tag" class="llm-result-tag">대기</span><button id="llm-copy" class="llm-button llm-copy" type="button" disabled>원문 복사</button><button id="llm-fullscreen" class="llm-button llm-expand" type="button" aria-haspopup="dialog" disabled>전체 화면 보기</button><button id="llm-excerpt-history" class="llm-button llm-expand llm-excerpt-history-button" type="button" aria-haspopup="dialog" hidden disabled>선택 질문 기록</button></div><article id="llm-result" class="llm-result" aria-label="Markdown 분석 보고서">분석할 항목을 선택하세요.</article></div>
 </section><script>''' + vocabulary_script + markdown + "\n" + selection + "\n" + controls + "\n" + script + "</script><!-- LLM_ANALYSIS_PANEL_END -->"
 
 

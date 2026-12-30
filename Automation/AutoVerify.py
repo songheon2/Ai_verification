@@ -1145,25 +1145,14 @@ def run_vnnlib_verification(
 
     if profile_stages:
         _t0 = time.monotonic()
-        document = parse_vnnlib_file(vnnlib_path, substitutions, strict_epsilon=strict_epsilon)
+    document = parse_vnnlib_file(
+        vnnlib_path,
+        substitutions,
+        strict_epsilon=strict_epsilon,
+        model_dimensions=(info.input_size, info.output_size),
+    )
+    if profile_stages:
         print(f"[profile] parse_vnnlib_file: {time.monotonic() - _t0:.1f}s ({document.assertion_count} asserts)")
-    else:
-        document = parse_vnnlib_file(
-            vnnlib_path,
-            substitutions,
-            strict_epsilon=strict_epsilon,
-        )
-
-    if len(document.input_variables) != info.input_size:
-        raise ValueError(
-            f"VNNLIB declares {len(document.input_variables)} inputs, "
-            f"model expects {info.input_size}"
-        )
-    if len(document.output_variables) != info.output_size:
-        raise ValueError(
-            f"VNNLIB declares {len(document.output_variables)} outputs, "
-            f"model produces {info.output_size}"
-        )
 
     result: Dict[str, Any] = {
         "run_id": run_id,

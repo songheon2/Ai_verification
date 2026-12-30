@@ -35,6 +35,7 @@ from Reluplex import FEATURES, feature_options, reluplex
 from Simplex import DRIFT_CHECK_AT_EXIT, build_tableau, simplex
 from Automation.SolverStatus import SolverLimitReached, SolverResult, SolverStatus
 from Automation.VnnlibParser import (
+    VnnlibDimensionError,
     VnnlibParseError,
     parse_vnnlib_file,
     parse_vnnlib_text,
@@ -293,8 +294,16 @@ class VnnlibParserTests(unittest.TestCase):
             path = Path(directory) / "property.vnnlib.gz"
             with gzip.open(path, "wt", encoding="utf-8") as handle:
                 handle.write(text)
-            document = parse_vnnlib_file(str(path), self.substitutions)
+            document = parse_vnnlib_file(str(path), self.substitutions, model_dimensions=(2, 2))
         self.assertEqual(document.assertion_count, 1)
+
+    def test_model_dimensions_are_checked_before_substituting_variables(self):
+        text = (PROJECT_DIR / "Automation" / "SmokeTest" / "xor_relu_split.vnnlib").read_text(encoding="utf-8")
+        for dimensions, model_counts in (((1, 1), "입력 1개·출력 1개"), ((2, 0), "입력 2개·출력 0개")):
+            with self.subTest(dimensions=dimensions), self.assertRaisesRegex(
+                VnnlibDimensionError, f"모델은 {model_counts}, VNNLIB는 입력 2개·출력 1개"
+            ):
+                parse_vnnlib_text(text, {}, model_dimensions=dimensions)
 
     def test_nonlinear_expression_is_rejected(self):
         text = """

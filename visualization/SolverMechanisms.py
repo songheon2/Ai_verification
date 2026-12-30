@@ -54,6 +54,7 @@ header,main{padding:10px 14px}header{position:relative;padding-right:180px;borde
 .card h2{font-size:19px;margin:0 0 3px;line-height:1.3}.value{font-size:16px;font-weight:650;line-height:1.35}
 .chart{display:flex;flex-direction:column;flex:1;min-height:0;margin-top:4px;background:white;border:1px solid #e2e8f0;border-radius:8px;padding:5px;min-width:0}
 .chart svg{display:block;flex:1;min-height:0;width:100%;height:100%;font:17px var(--visualization-font)}.chart-title{font-weight:650;font-size:15px;margin-bottom:2px;line-height:1.25}
+.card:not(.bounds-card) .chart svg{font-size:18px}
 .chart-empty{color:#64748b;padding:9px 5px;text-align:center;font-size:14px}
 .records{margin-top:10px;padding:8px 12px;border:1px solid #dbe3ed;border-radius:10px}.records>summary{cursor:pointer;font-size:18px;font-weight:650;line-height:1.4}.records[open]>.controls{margin-top:12px}
 select,button,input{font:inherit;color:inherit;background:white;border:1px solid #cbd5e1;border-radius:6px;padding:7px 10px;max-width:100%}
@@ -65,16 +66,21 @@ input{width:130px}.card select,.card button,.card input{font-size:14px;padding:4
 .bound-timeline{display:flex;align-items:center;gap:8px;margin-top:4px}
 .bound-timeline[hidden]{display:none}.bound-timeline .bound-progress{flex:0 1 auto;min-width:0;font-size:14px}
 .bound-timeline #boundStep{flex:1;min-width:80px;width:auto}
+#boundSearchControls:not([hidden]){display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1fr)}
+#boundSearchControls .mechanism-combo{flex:1;min-width:0}
+#boundSearchPlayback .bound-progress{flex:0 1 auto;min-width:0;font-size:14px}
+#boundSearchPlayback #boundSearchStep{flex:1 1 56px;min-width:56px;width:auto}
 .controls{display:flex;align-items:center;flex-wrap:wrap;gap:10px}.events{margin-top:12px}
 .event{padding:10px 0;border-top:1px solid #e2e8f0;overflow-wrap:anywhere}.event strong{display:block;font-size:17px;color:#475569}
 @media(max-width:850px){.cards{grid-template-columns:1fr;grid-template-rows:none;height:auto;min-height:0}.card{min-height:360px}.chart{min-height:180px}header,main{padding:10px}#expandCharts{position:static;margin-bottom:6px}.bound-toolbar{align-items:flex-start}}
+@media(max-width:390px){#boundSearchControls:not([hidden]){display:flex}}
 #snapshotLoader{display:none}
 .mechanism-combo{position:relative;display:inline-flex;width:132px;min-width:0}.card .mechanism-combo input{width:0;min-width:0;flex:1;padding:4px 6px;border-radius:6px 0 0 6px}.card .mechanism-combo>button{width:24px;padding:4px 0;border-left:0;border-radius:0 6px 6px 0}
 .mechanism-choices{position:absolute;top:calc(100% + 3px);left:0;z-index:20;min-width:100%;width:max-content;max-width:230px;max-height:200px;overflow:auto;background:white;border:1px solid #cbd5e1;border-radius:6px;padding:3px;box-shadow:0 4px 12px #0002}.mechanism-choices[hidden]{display:none}.card .mechanism-choices button{display:block;width:100%;border:0;text-align:left;padding:5px 8px}
 </style></head><body>
 <header><button id="expandCharts" type="button">그림 크게 보기</button><h1 id="title"></h1><div id="status" class="muted"></div></header>
 <main><section class="cards" aria-label="검증 기법 요약">
-<article class="card"><h2>1. 경계 유도</h2><div id="boundsValue" class="value"></div>
+<article class="card bounds-card"><h2>1. 경계 유도</h2><div id="boundsValue" class="value"></div>
 <div class="bound-toolbar"><select id="boundScope" aria-label="경계 유도 표시 범위"><option value="stable">STABLE 확정만</option><option value="all">모든 경계 변경</option></select>
 <div class="bound-mode"><button id="boundFollowMode" aria-pressed="true">실시간 과정 따라가기</button><button id="boundSearchMode" aria-pressed="false">뉴런 검색</button></div>
 <div class="bound-playback"><button id="boundPrev" aria-label="이전 경계 변경">←</button><button id="boundPlay">일시정지</button><button id="boundNext" aria-label="다음 경계 변경">→</button><span id="boundPending" aria-live="polite">+0개 재생 대기</span></div></div>

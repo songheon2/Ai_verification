@@ -1,4 +1,4 @@
-"""Local ONNX/VNNLIB picker for the verification dashboard."""
+"""Local network and VNNLIB picker for the verification dashboard."""
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
@@ -18,7 +18,7 @@ from time import monotonic, sleep
 import webbrowser
 
 from Reluplex import DEFAULT_FEATURES, FEATURES, feature_options
-from Automation.AnalysisConversation import AnalysisConversation
+from Automation.AnalysisConversation import AnalysisConversation, read_answer_excerpt
 from Automation.BatchLogSnapshot import capture_log_limits, summarize_logs
 from visualization.AtomicFile import write_atomic_text
 from visualization.VisualizationMode import REALTIME_DIRECTORY, VERIFICATION_PANELS, VisualizationMode, resolve_visualization_output
@@ -230,6 +230,10 @@ class VerificationLauncher:
 
     def _options(self, group, roots):
         options = {"models": {}, "properties": {}}
+        if group == "local":
+            xor_model = self.workspace / "xor_network.bin"
+            if xor_model.resolve() == xor_model and xor_model.is_file():
+                options["models"][xor_model.name] = CatalogFile(xor_model, self.workspace, xor_model.name)
         for declared_root in roots:
             root = declared_root.resolve()
             scope = self.workspace if group == "local" else self.benchmark_root
@@ -399,6 +403,9 @@ class VerificationLauncher:
             ):
                 diagnostic["code"] = "GLPK_LOAD_ERROR"
                 message = "GLPK를 불러올 수 없습니다. " + message.partition(": ")[2]
+            elif message.startswith("VnnlibDimensionError: "):
+                diagnostic["code"] = "VNNLIB_DIMENSION_MISMATCH"
+                message = message.partition(": ")[2]
             unsupported = re.match(
                 r"ValueError: (?:hidden activation |unsupported ONNX operation '|"
                 r"VNNLIB direct verification does not support a removed final activation: )([A-Za-z0-9_]+)",
@@ -437,6 +444,8 @@ class VerificationLauncher:
                 manifest = json.loads(path.read_text(encoding="utf-8"))
                 manifest.update(status=status, phase=status,
                                 finished_at=datetime.now().astimezone().isoformat())
+                if status == "ERROR":
+                    manifest.update(error=outcome.get("error"), diagnostic=outcome.get("diagnostic"))
                 write_atomic_text(path, json.dumps(manifest, ensure_ascii=False))
         except (OSError, ValueError):
             pass
@@ -1041,6 +1050,7 @@ class VerificationLauncher:
         question = body.get("question", "")
         if not isinstance(question, str) or len(question) > 2000:
             raise ValueError("질문은 2000자 이내로 입력해 주세요.")
+        answer_excerpt = read_answer_excerpt(body)
         selected = body.get("saved_runs", [])
         if not isinstance(selected, list) or len(selected) > MAX_BATCH_RUNS or any(
             not isinstance(value, str) or not 1 <= len(value) <= 1024 for value in selected
@@ -1100,12 +1110,19 @@ class VerificationLauncher:
                 history = self.archived_conversation
             if batch["analysis"]["status"] == "complete":
                 batch["saved_analysis"] = batch["analysis"]
+            excerpt_context = {"answer_excerpt": answer_excerpt} if answer_excerpt else {}
+            if answer_excerpt and not batch["analysis"].get("answer_excerpt"):
+                batch["main_analysis"] = batch["analysis"]
+            elif not answer_excerpt:
+                batch.pop("main_analysis", None)
             budget = {"used": 0, "limit": max_calls, "remaining": max_calls}
             analysis_id, cancel = secrets.token_hex(12), Event()
             self.batch_analysis_cancel = cancel
-            batch["analysis"] = {"id": analysis_id, "status": "running", "request_budget": budget, **snapshot}
+            batch["analysis"] = {"id": analysis_id, "status": "running", "request_budget": budget,
+                                 **snapshot, **excerpt_context}
             Thread(target=self._analyze_batch,
                    args=(batch, runs, limits, snapshot, question, history, history.snapshot(), client_factory, max_calls, cancel),
+                   kwargs=excerpt_context,
                    name="verification-batch-analysis", daemon=True).start()
         return {"id": batch["id"], "analysis_id": analysis_id, "status": "running", "request_budget": budget}
 
@@ -1126,7 +1143,8 @@ class VerificationLauncher:
             self._cancel_batch_analysis(batch)
             return {"status": batch["analysis"]["status"]}
 
-    def _analyze_batch(self, batch, runs, limits, snapshot, question, history, conversation, client_factory, max_calls, cancel):
+    def _analyze_batch(self, batch, runs, limits, snapshot, question, history, conversation, client_factory, max_calls, cancel,
+                       answer_excerpt=""):
         from Automation.AnalyzeLogs import PartialBatchResponse
         from Automation.LogAnalysisIndex import safe_data
 
@@ -1155,7 +1173,9 @@ class VerificationLauncher:
             client.max_requests = max_calls
             client.request_progress = report_usage
             client.cancel_event = cancel
-            report = client.summarize_verification_batch(runs, question, snapshot=snapshot, conversation=conversation)
+            excerpt_context = {"answer_excerpt": answer_excerpt} if answer_excerpt else {}
+            report = client.summarize_verification_batch(runs, question, snapshot=snapshot, conversation=conversation,
+                                                         **excerpt_context)
             result = {"status": "complete", "model": client.model, "report": report,
                       "api_calls": client.requests_made, "question": question,
                       "saved_at": datetime.now().astimezone().isoformat(), **snapshot}
@@ -1168,6 +1188,8 @@ class VerificationLauncher:
             message = str(exc).replace(key, "[REDACTED]") if isinstance(key, str) and key else str(exc)
             result = {"status": "error", "error": safe_data(message[:500])}
         result["request_budget"] = budget(client.requests_made if client is not None else 0)
+        if answer_excerpt:
+            result["answer_excerpt"] = safe_data(answer_excerpt)
         with self.lock:
             if self.batch_analysis_cancel is cancel:
                 self.batch_analysis_cancel = None
@@ -1247,12 +1269,11 @@ class LauncherPage:
     active = False
 
     def __init__(self):
-        from Automation.AnalyzeLogs import DEFAULT_MODEL, GeminiClient, load_gemini_api_key
+        from Automation.AnalyzeLogs import DEFAULT_MODEL, GeminiClient, ModelCatalogCache, load_gemini_api_key
 
         self.verification = VerificationLauncher(restore_preferences=False)
         self.batch_client = None
-        self.model_lock = Lock()
-        self.available_models = None
+        self.model_cache = ModelCatalogCache()
         try:
             self.batch_client = GeminiClient(load_gemini_api_key(), DEFAULT_MODEL, retries=0)
         except ValueError:
@@ -1266,15 +1287,13 @@ class LauncherPage:
         return self.batch_client is not None
 
     def models(self):
-        from Automation.AnalyzeLogs import GeminiClient, analysis_model_options
+        from Automation.AnalyzeLogs import GeminiClient
 
         if self.batch_client is None:
             return {"models": []}
-        with self.model_lock:
-            if self.available_models is None:
-                listed = GeminiClient(self.batch_client.key, self.batch_client.model, timeout=8, retries=0).list_models()
-                self.available_models = tuple(analysis_model_options(listed["analysis_models"])["models"])
-            return {**analysis_model_options(self.available_models), "default_model": self.batch_client.model}
+        cached = self.model_cache.get(
+            lambda: GeminiClient(self.batch_client.key, self.batch_client.model, timeout=8, retries=0).list_models())
+        return {**cached, "default_model": self.batch_client.model}
 
     def start_batch_analysis(self, body):
         from Automation.AnalyzeLogs import GeminiClient, is_analysis_model, validate_thinking_level
@@ -1295,11 +1314,12 @@ class LauncherPage:
         self.verification.shutdown()
 
     def dashboard(self):
+        from visualization.Fonts import web_font_style
         from visualization.VerificationPicker import picker_markup
-        return ('<!doctype html><html lang="ko"><meta charset="utf-8">'
+        return ('<!doctype html><html lang="ko"><head><meta charset="utf-8">'
                 '<meta name="viewport" content="width=device-width,initial-scale=1">'
-                '<title>신경망 검증 실행</title><body style="margin:24px;background:#0f172a;'
-                'color:#e2e8f0;font-family:system-ui"><main style="max-width:660px;margin:auto">'
+                '<title>신경망 검증 실행</title>' + web_font_style() + '</head>'
+                '<body style="margin:24px;background:#0f172a;color:#e2e8f0"><main style="max-width:660px;margin:auto">'
                 '<h1>신경망 검증 실행</h1>' + picker_markup(standalone=True) + '</main></body></html>').encode("utf-8")
 
 

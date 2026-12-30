@@ -22,7 +22,9 @@
     fitTask=setTimeout(()=>{
       fitTask=null;
       const headerHeight=`${$('header').getBoundingClientRect().height}px`;
-      const heights=[...document.querySelectorAll('.card:not([hidden]) .card-content-inner')].map(inner=>inner.getBoundingClientRect().height);
+      // The bounds controls can grow in search mode. Reserve that space only in their own card.
+      const heights=[...document.querySelectorAll('.card:not(.bounds-card):not([hidden]) .card-content-inner')]
+        .map(inner=>inner.getBoundingClientRect().height);
       const controlsHeight=`${innerWidth>850?Math.ceil(Math.max(0,...heights)):0}px`;
       const style=document.documentElement.style;
       if(style.getPropertyValue('--report-header-height')!==headerHeight)style.setProperty('--report-header-height',headerHeight);
@@ -156,10 +158,20 @@
     element.addEventListener('click',select);
     element.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();select(event);}});
   }
+  function fitBoundsLabels(svg,{width,height}) {
+    const viewBox=svg.viewBox.baseVal;
+    const scale=Math.min(width/viewBox.width,height/viewBox.height);
+    if(scale<=0)return;
+    // Keep the labels legible when the search controls take up plot space.
+    const fontSize=Math.max(14,Math.min(18,17*width/viewBox.width));
+    svg.style.fontSize=`${Math.min(24,fontSize/scale)}px`;
+  }
+  const boundsPlotResize = new ResizeObserver(([entry])=>fitBoundsLabels(entry.target,entry.contentRect));
   function chart(index, title) {
     const card = document.querySelectorAll('.card')[index];
     let host = card.querySelector('.chart');
     if (!host) { host = document.createElement('div'); host.className='chart'; card.append(host); }
+    if(panelNames[index]==='bounds')boundsPlotResize.disconnect();
     host.replaceChildren();
     const heading = document.createElement('div'); heading.className='chart-title'; heading.textContent=title;
     const svg=svgElement('svg',{viewBox:'0 0 560 230',role:'img','aria-label':title});
@@ -285,12 +297,14 @@
   function rangePlot(view, rows) {
     const values=rows.flatMap(row=>row.values).filter(finite);
     if (!values.length) { emptyChart(view,'유한한 경계 없음'); return; }
+    const bounds=view.mechanism==='bounds';
+    if (bounds) view.svg.setAttribute('viewBox','0 0 560 124');
     const low=Math.min(...values), high=Math.max(...values), span=high-low || Math.max(1,Math.abs(low)*0.1);
     const min=low-span*0.12,max=high+span*0.12;
     const x=value=>155+365*(value-min)/(max-min);
-    if (min<=0 && max>=0) view.svg.append(svgElement('line',{x1:x(0),x2:x(0),y1:12,y2:180,stroke:'#94a3b8','stroke-dasharray':'4 4'}),svgElement('text',{x:x(0),y:215,'text-anchor':'middle',fill:'#64748b'},'0'));
+    if (min<=0 && max>=0) view.svg.append(svgElement('line',{x1:x(0),x2:x(0),y1:12,y2:bounds?82:180,stroke:'#94a3b8','stroke-dasharray':'4 4'}),svgElement('text',{x:x(0),y:bounds?118:215,'text-anchor':'middle',fill:'#64748b'},'0'));
     rows.forEach((row,index)=>{
-      const y=45+index*86, [lo,hi]=row.values;
+      const y=bounds?23+index*45:45+index*86, [lo,hi]=row.values;
       view.svg.append(svgElement('text',{x:0,y:y+5,fill:'#334155'},row.label));
       const marks=svgElement('g');
       const line=svgElement('line',{x1:lo==null?145:x(lo),x2:hi==null?535:x(hi),y1:y,y2:y,stroke:row.color,'stroke-width':10,'stroke-linecap':'round'});
@@ -301,8 +315,12 @@
       }
       selectable(marks,view.mechanism,view.record,view.title,view.detail);
       view.svg.append(marks);
-      view.svg.append(svgElement('text',{x:340,y:y+34,'text-anchor':'middle',fill:'#475569'},interval(row.values)));
+      view.svg.append(svgElement('text',{x:340,y:y+(bounds?25:34),'text-anchor':'middle',fill:'#475569'},interval(row.values)));
     });
+    if (bounds) {
+      fitBoundsLabels(view.svg,view.svg.getBoundingClientRect());
+      boundsPlotResize.observe(view.svg);
+    }
   }
   function boundChart(report, ranges) {
     const history=displayBoundHistory(report);
@@ -395,9 +413,9 @@
       const max=Math.max(...counts.map(item=>item[1]));
       counts.forEach(([label,count],index)=>{
         const y=24+index*62;
-        view.svg.append(svgElement('text',{x:0,y:y+22,'font-size':14},label));
+        view.svg.append(svgElement('text',{x:0,y:y+22,'font-size':16},label));
         if(count){
-          const bar=svgElement('rect',{x:140,y,width:330*count/max,height:30,rx:4,fill:'#7c3aed'});
+          const bar=svgElement('rect',{x:152,y,width:330*count/max,height:30,rx:4,fill:'#7c3aed'});
           selectable(bar,'backjump',null,'모순 발생 원인',`${label}: ${count}건`);
           view.svg.append(bar);
         }

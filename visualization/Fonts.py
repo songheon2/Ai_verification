@@ -47,6 +47,10 @@ def font_style(output_path):
                 raise ValueError("Visualization font assets cannot be external symlinks")
             if not destination.exists():
                 shutil.copyfile(FONT_DIRECTORY / name, destination)
+    return web_font_style()
+
+
+def web_font_style():
     return '''<style data-visualization-font>
 @font-face{font-family:"Noto Sans KR";font-style:normal;font-weight:400;font-display:swap;src:url("_fonts/NotoSansKR-Regular.ttf") format("truetype")}
 @font-face{font-family:"Noto Sans KR";font-style:normal;font-weight:700;font-display:swap;src:url("_fonts/NotoSansKR-Bold.ttf") format("truetype")}

@@ -112,8 +112,8 @@ const poll=setInterval(()=>{if(check()){result.textContent='PASS';clearInterval(
     assert(doc.querySelector('#boundPending').closest('.bound-toolbar'),'pending count sits on the toolbar row');
     const toolbarRight=doc.querySelector('.bound-toolbar').getBoundingClientRect().right;
     assert(Math.abs(doc.querySelector('#boundPending').getBoundingClientRect().right-toolbarRight)<2,'playback and pending count align to toolbar right edge');
-    const chartHeights=[...doc.querySelectorAll('.chart')].map(chart=>chart.getBoundingClientRect().height);
-    assert(Math.max(...chartHeights)-Math.min(...chartHeights)<2,'all four charts share the same display height: '+chartHeights.join(',')+' controls '+[...doc.querySelectorAll('.card-content')].map(item=>item.getBoundingClientRect().height).join(',')+' variable '+doc.documentElement.style.getPropertyValue('--mechanism-controls-height')+' min '+frame.contentWindow.getComputedStyle(doc.querySelector('.card-content')).minHeight);
+    const chartHeights=[...doc.querySelectorAll('.card:not(.bounds-card) .chart')].map(chart=>chart.getBoundingClientRect().height);
+    assert(Math.max(...chartHeights)-Math.min(...chartHeights)<2,'the other three charts share the same display height');
     assert([...doc.querySelectorAll('.card')].every(card=>frame.contentWindow.getComputedStyle(card).paddingLeft==='8px'),'four cards share moderate inner margins');
     const unchangedTextSize=frame.contentWindow.getComputedStyle(doc.querySelector('.value')).fontSize;
     frame.style.height='1240px';
@@ -174,6 +174,7 @@ const poll=setInterval(()=>{if(check()){result.textContent='PASS';clearInterval(
     scope.value='all';scope.dispatchEvent(new frame.contentWindow.Event('change'));
     assert(doc.querySelector('#boundStep').value==='1','playback begins at first change, not latest');
     assert(doc.querySelector('#boundPending').textContent==='+1개 재생 대기','pending changes counted separately');
+    doc.querySelector('#boundPlay').click();
     assert(doc.querySelectorAll('.chart svg').length===4,'all four graphs populated');
     assert(doc.querySelectorAll('.chart')[1].querySelector('path'),'backjump depth destination plotted');
     assert(doc.querySelectorAll('.chart')[2].querySelector('path'),'drift restoration plotted');
@@ -193,7 +194,23 @@ const poll=setInterval(()=>{if(check()){result.textContent='PASS';clearInterval(
     assert(doc.querySelector('#boundPending').textContent==='+3개 재생 대기','new snapshots grow pending count without skipping');
     const preservedEvent=doc.querySelector('#events .event');
     const preservedCharts=[...doc.querySelectorAll('.chart')].slice(1).map(chart=>chart.querySelector('svg'));
+    frame.style.width='1020px';frame.style.height='760px';
+    await wait(()=>frame.contentWindow.innerWidth<=1020 && frame.contentWindow.innerHeight===760);
+    await new Promise(resolve=>setTimeout(resolve,100));
+    const graphSize=svg=>{
+      const text=svg.querySelector('text'), scale=text.getScreenCTM();
+      return [svg.getBoundingClientRect().height,
+        Math.hypot(scale.a,scale.b)*parseFloat(frame.contentWindow.getComputedStyle(text).fontSize)];
+    };
+    const graphSizes=()=>preservedCharts.map(graphSize);
+    const boundsTextSize=()=>graphSize(doc.querySelector('.bounds-card svg'))[1];
+    await wait(()=>boundsTextSize()>=13.8);
+    const beforeSearch=graphSizes();
+    const boundsBefore=boundsTextSize();
     doc.querySelector('#boundSearchMode').click();
+    await new Promise(resolve=>setTimeout(resolve,100));
+    assert(graphSizes().every(([height,font],i)=>Math.abs(height-beforeSearch[i][0])<1&&Math.abs(font-beforeSearch[i][1])<0.2),
+      'neuron search does not shrink unrelated graphs or their SVG text');
     assert(doc.querySelector('#events .event')===preservedEvent,'button redraw does not rebuild occurrence records');
     assert([...doc.querySelectorAll('.chart')].slice(1).every((chart,index)=>chart.querySelector('svg')===preservedCharts[index]),'bound search does not rebuild unrelated charts');
     const layerQuery=doc.querySelector('#boundLayerSearch'),query=doc.querySelector('#boundNeuronSearch');
@@ -205,6 +222,7 @@ const poll=setInterval(()=>{if(check()){result.textContent='PASS';clearInterval(
     assert(doc.querySelectorAll('#boundNeuronSearchChoices [role="option"]').length===3,'filled neuron input shows all recorded values in the layer');
     doc.querySelector('#boundNeuronSearchChoices [data-value="0 (z)"]').click();
     assert(doc.querySelector('#boundSearchPlayback').hidden===false,'neuron history slider is shown in search mode');
+    await wait(()=>Math.abs(boundsTextSize()-boundsBefore)<0.2);
     const neuronStep=doc.querySelector('#boundSearchStep');
     assert(neuronStep.max==='2' && neuronStep.value==='1','neuron history contains only selected neuron changes');
     assert(doc.querySelectorAll('.chart')[0].textContent.includes('[-2, 3]'),'neuron history begins at first change');

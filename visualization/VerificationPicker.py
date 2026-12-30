@@ -15,9 +15,26 @@ def analysis_usage_markup(prefix):
 
 
 def _catalog_combobox(name, label):
+    heading = f'<label for="verify-{name}-input">{label}</label>'
+    guide = ""
+    if name == "group":
+        heading = f'''<div class="verify-lookup-heading">{heading}
+          <button type="button" class="verify-guide-toggle" aria-label="로컬 파일 등록 안내"
+            aria-controls="verify-catalog-guide" aria-expanded="false">!</button>
+        </div>'''
+        guide = '''<div id="verify-catalog-guide" class="verify-catalog-guide" hidden>
+          <strong>로컬 파일 등록</strong>
+          <p>모든 경로는 GitHub에서 받은 이 프로젝트 폴더를 기준으로 합니다.</p>
+          <ol>
+            <li>프로젝트 폴더의 <code>Onnx/</code>에 모델 파일(<code>.onnx</code>, <code>.onnx.gz</code>)을 넣습니다.</li>
+            <li><code>Vnnlib/</code>에 속성 파일(<code>.vnnlib</code>, <code>.vnnlib.gz</code>)을 넣습니다. 폴더가 없으면 새로 만드세요.</li>
+            <li>화면을 새로고침하고 <b>로컬 파일</b>을 선택한 뒤 모델과 속성을 고릅니다.</li>
+          </ol>
+        </div>'''
     return f'''
     <div class="verify-wide verify-lookup">
-      <label for="verify-{name}-input">{label}</label>
+      {heading}
+      {guide}
       <div class="verify-combo">
         <input id="verify-{name}-input" type="text" role="combobox" aria-autocomplete="list"
           aria-expanded="false" aria-controls="verify-{name}-list" data-catalog-search="{name}"
@@ -40,7 +57,7 @@ def picker_markup(*, standalone=False):
 <details id="verify-picker" ATTRIBUTES>
 <summary>새 검증 실행</summary>
 <style>
-#verify-picker{color:#e2e8f0;font:13px/1.45 system-ui,sans-serif;margin:4px 0 6px;min-width:0}
+#verify-picker{color:#e2e8f0;font:13px/1.45 var(--visualization-font,"Noto Sans KR",sans-serif);margin:4px 0 6px;min-width:0}
 #verify-picker[hidden]{display:none}
 #verify-picker>summary{cursor:pointer;font-weight:650}
 #verify-picker form{display:grid;grid-template-columns:1fr 1fr;gap:7px 10px;margin-top:8px;padding:10px;border:1px solid #475569;border-radius:8px;background:#16243a}
@@ -49,6 +66,14 @@ def picker_markup(*, standalone=False):
 #verify-picker .verify-lookup{position:relative;display:grid;gap:4px;min-width:0}
 #verify-picker select,#verify-picker input,#verify-picker button,#verify-picker textarea{box-sizing:border-box;width:100%;min-width:0;font:inherit;padding:6px 8px;border:1px solid #64748b;border-radius:5px;background:white;color:#0f172a}
 #verify-picker button{grid-column:1/-1;background:#1559bd;color:white;border-color:#70a8ee;cursor:pointer}
+#verify-picker .verify-lookup-heading{display:flex;align-items:center;gap:6px}
+#verify-picker .verify-guide-toggle{display:grid;place-items:center;width:18px;height:18px;padding:0;border-radius:50%;background:#253b58;color:#dbeafe;font-weight:700;line-height:1}
+#verify-picker .verify-guide-toggle[aria-expanded="true"]{background:#246bd0;color:#fff}
+#verify-picker .verify-catalog-guide{padding:9px 12px;border:1px solid #475569;border-radius:8px;background:#0f1e33;overflow-wrap:anywhere}
+#verify-picker .verify-catalog-guide strong{display:block}
+#verify-picker .verify-catalog-guide code{font:inherit}
+#verify-picker .verify-catalog-guide p,#verify-picker .verify-catalog-guide ol{margin:4px 0}
+#verify-picker .verify-catalog-guide ol{padding-left:20px}
 #verify-picker .verify-combo{display:grid;grid-template-columns:minmax(0,1fr) 34px;border:1px solid #64748b;border-radius:5px;background:#fff}
 #verify-picker .verify-combo:focus-within{outline:2px solid #60a5fa;outline-offset:1px}
 #verify-picker .verify-combo input{grid-column:1;border:0;outline:0;border-radius:4px 0 0 4px}
@@ -66,8 +91,10 @@ def picker_markup(*, standalone=False):
 #verify-picker .verify-runs button,#verify-picker [data-single-dashboard]{width:auto;margin-left:8px;padding:2px 8px;background:#334155}
 #verify-picker [data-single-dashboard]{justify-self:start;margin-left:0}
 #verify-picker [data-queue]{background:#334155}
+#verify-picker .verify-stop-controls{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:7px}
+#verify-picker .verify-stop-controls button{grid-column:auto}
 #verify-picker [data-stop]{background:#7f1d1d;border-color:#fca5a5}
-#verify-picker [data-shutdown]{justify-self:end;width:auto;background:#334155}
+#verify-picker [data-shutdown]{background:#334155}
 #verify-picker .verify-settings{grid-column:1/-1;min-width:0;border:1px solid #475569;border-radius:8px;padding:8px 10px}
 #verify-picker .verify-settings>summary{cursor:pointer;font-weight:650}
 #verify-picker .verify-settings-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}
@@ -117,8 +144,8 @@ def picker_markup(*, standalone=False):
 </style>
 <form>
 ''' + _catalog_combobox("group", "벤치마크") + _catalog_combobox("model", "신경망") + _catalog_combobox("property", "VNNLIB 속성") + r'''
-  <label>검증 엔진<select name="engine" required></select><small id="verify-engine-status" hidden></small></label>
-  <label>제한 시간(초)<input name="timeout" type="number" min="1" max="43200" step="1" value="600" required></label>
+  <label class="verify-wide">검증 엔진<select name="engine" required></select><small id="verify-engine-status" hidden></small></label>
+  <label class="verify-wide">제한 시간(초)<input name="timeout" type="number" min="1" max="43200" step="1" value="600" required></label>
   <details class="verify-settings" open>
     <summary>시각화 설정</summary>
     <div class="verify-settings-grid">
@@ -162,7 +189,10 @@ def picker_markup(*, standalone=False):
   </details>
   <button type="submit" disabled>검증 시작</button>
   <button type="button" data-queue disabled>대기열에 추가</button>
-  <button type="button" data-stop disabled>검증 중단</button>
+  <div class="verify-wide verify-stop-controls">
+    <button type="button" data-stop disabled>검증 중단</button>
+    SHUTDOWN_BUTTON
+  </div>
   <ol class="verify-runs" data-draft aria-label="검증 대기열" hidden></ol>
   <div role="status" aria-live="polite"></div>
   <button type="button" data-single-dashboard hidden>대시보드 열기</button>
@@ -223,11 +253,11 @@ def picker_markup(*, standalone=False):
         <span class="llm-result-tag" data-analysis-tag aria-live="polite">대기</span>
         <button class="llm-button llm-copy" type="button" data-copy disabled>원문 복사</button>
         <button class="llm-button llm-expand" type="button" data-fullscreen aria-haspopup="dialog" disabled>전체 화면 보기</button>
+        <button class="llm-button llm-expand llm-excerpt-history-button" type="button" data-excerpt-history aria-haspopup="dialog" hidden disabled>선택 질문 기록</button>
       </div>
       <article class="llm-result" data-report data-empty="true" aria-label="통합 분석 보고서">답변이 여기에 표시됩니다.</article>
     </div>
   </section>
-  SHUTDOWN_BUTTON
 </form>
 </details>
 <script>
@@ -242,6 +272,12 @@ def picker_markup(*, standalone=False):
   const queueButton = form.querySelector('[data-queue]');
   const stopButton = form.querySelector('[data-stop]');
   const shutdownButton = form.querySelector('[data-shutdown]');
+  const guide = form.querySelector('#verify-catalog-guide');
+  const guideToggle = form.querySelector('[aria-controls="verify-catalog-guide"]');
+  guideToggle.addEventListener('click', () => {
+    guide.hidden = !guide.hidden;
+    guideToggle.setAttribute('aria-expanded', String(!guide.hidden));
+  });
   const draftList = form.querySelector('[data-draft]');
   const runList = form.querySelector('[data-runs]');
   const runHistory = form.querySelector('[data-history]');
@@ -297,9 +333,11 @@ def picker_markup(*, standalone=False):
   let overviewMode = true;
   let analysisReady = false, analysisSubmitting = false, analysisRevision = 0;
   let analysisJobId = null, analysisStopping = false;
+  let focusedAnalysis = null, focusedSavedId = null, focusedSavedBatch = null;
+  let analysisSources = [];
   let batchPollTimer = null, pollingBatch = null;
   let reportSource = '';
-  let modelLoading = false, modelLoaded = false, savedLoading = false;
+  let savedLoading = false;
   let followupPending = false;
   let activeAnalysisTab = 0, currentAnalysis = {status:'idle'}, savedAnalysis = null;
   let savedGroups = new Map();
@@ -614,33 +652,19 @@ def picker_markup(*, standalone=False):
     return api('open-ai-studio-quota', {});
   });
   async function loadModels() {
-    if (!analysisAvailable || modelLoaded || modelLoading) return;
-    modelLoading = true;
     options(batchModel, [], '모델 불러오는 중…');
     try {
       const {models, default_model:preferred, thinking_levels:levels} = await api('verify-models');
       batchLevels = levels || {};
-      const hasPreferred = models.includes(preferred);
-      options(batchModel, models.map(id => ({id,label:id})),
-        hasPreferred ? null : models.length ? '모델 선택' : '사용 가능한 모델 없음');
-      if (hasPreferred) batchModel.value = preferred;
+      window.setAnalysisModelOptions(batchModel, models, preferred);
       setAnalysisEffortOptions(batchEffort, batchLevels[batchModel.value]);
-      modelLoaded = true;
-      if (analysisStatus.dataset.modelError) {
-        analysisStatus.textContent = '';
-        delete analysisStatus.dataset.modelError;
-      }
     } catch (error) {
-      options(batchModel, [], '모델 조회 실패 · 클릭하여 재시도');
-      analysisStatus.dataset.modelError = 'true';
-      analysisStatus.textContent = '모델 목록을 불러오지 못했습니다. 모델 목록을 다시 열어 주세요. ' + error.message;
+      options(batchModel, [], '모델 목록 조회 실패');
+      analysisStatus.textContent = '모델 목록을 불러오지 못했습니다. 검증기 화면을 다시 열어 주세요. ' + error.message;
     } finally {
-      modelLoading = false;
       enabled();
     }
   }
-  batchModel.addEventListener('pointerdown', loadModels);
-  batchModel.addEventListener('focus', loadModels);
   batchModel.addEventListener('change', () => {
     setAnalysisEffortOptions(batchEffort, batchLevels[batchModel.value]);
     enabled();
@@ -931,21 +955,30 @@ def picker_markup(*, standalone=False):
         : (state.saved_run_analysis ? '저장된 검증 실행' : state.session ? '이번 세션 검증'
           : state.status === 'cancelled' ? '연속 검증 중단' : '연속 검증 종료')
           + ' · ' + state.runs.length + '건' + (state.save_error ? ' · ' + state.save_error : '');
-      if (analysisReady && !overviewMode) loadModels();
       if (updatingAnalysis && !analysisSubmitting && !analysisStopping && revisionAtRequest === analysisRevision) {
         analysisRunning = state.analysis.status === 'running';
         analysisJobId = analysisRunning ? state.analysis.id : null;
-        currentAnalysis = state.analysis;
-        if (!state.followup_source && state.status === 'cancelled' && state.analysis.question && !analysisQuestion.value) {
-          analysisQuestion.value = state.analysis.question;
+        if (state.analysis.answer_excerpt) {
+          if (focusedAnalysis && !analysisRunning) {
+            const result = state.analysis;
+            focusedAnalysis.finish(result.report, result.error || (result.status === 'cancelled' ? '분석을 중단했습니다.' : ''));
+            focusedAnalysis = null;
+          }
+          if (state.main_analysis) currentAnalysis = state.main_analysis;
+        } else {
+          currentAnalysis = state.analysis;
+        }
+        const mainAnalysis = currentAnalysis;
+        if (!state.analysis.answer_excerpt && !state.followup_source && state.status === 'cancelled' && mainAnalysis.question && !analysisQuestion.value) {
+          analysisQuestion.value = mainAnalysis.question;
         }
         analysisStatus.textContent = !analysisAvailable ? 'Gemini API 키를 설정하고 이 화면을 다시 열어 주세요.'
-          : analysisRunning ? (overviewMode ? '' : '요청 시점까지의 기록을 분석하고 있습니다.')
-          : state.analysis.status === 'cancelled' ? '분석을 중단했습니다.'
-          : state.analysis.error || [
-            state.analysis.model, state.analysis.partial && state.analysis.snapshot_at
-              ? '부분 기록 · ' + savedDate({saved_at:state.analysis.snapshot_at}) : '',
-            state.status === 'cancelled' && state.analysis.status === 'complete' && !state.analysis.snapshot_at
+          : mainAnalysis.status === 'running' ? (overviewMode ? '' : '요청 시점까지의 기록을 분석하고 있습니다.')
+          : mainAnalysis.status === 'cancelled' ? '분석을 중단했습니다.'
+          : mainAnalysis.error || [
+            mainAnalysis.model, mainAnalysis.partial && mainAnalysis.snapshot_at
+              ? '부분 기록 · ' + savedDate({saved_at:mainAnalysis.snapshot_at}) : '',
+            state.status === 'cancelled' && mainAnalysis.status === 'complete' && !mainAnalysis.snapshot_at
               ? '이전 답변 · 다시 분석하면 저장된 중단 로그를 읽습니다.' : '',
             !analysisReady ? (running ? '분석할 검증 기록을 기다리고 있습니다.' : '분석할 검증 기록이 없습니다.') : '',
           ].filter(Boolean).join(' · ');
@@ -974,47 +1007,83 @@ def picker_markup(*, standalone=False):
       if (batchId === id && analysisJobId === analysisId && state.status === 'cancelled') {
         analysisRunning = false;
         analysisJobId = null;
-        currentAnalysis = {status:'cancelled'};
-        analysisStatus.textContent = '분석을 중단했습니다.';
-        if (activeAnalysisTab === 0) renderAnalysisTab();
+        if (focusedAnalysis) {
+          focusedAnalysis.finish('', '분석을 중단했습니다.');
+          focusedAnalysis = null;
+        } else {
+          currentAnalysis = {status:'cancelled'};
+          analysisStatus.textContent = '분석을 중단했습니다.';
+          if (activeAnalysisTab === 0) renderAnalysisTab();
+        }
       }
     } catch (error) {
-      if (batchId === id) analysisStatus.textContent = error.message;
+      if (batchId === id) {
+        if (focusedAnalysis) focusedAnalysis.failed(error.message);
+        else analysisStatus.textContent = error.message;
+      }
     } finally {
       analysisStopping = false;
       enabled();
       if (batchId === id && (running || analysisRunning)) pollBatch(id);
     }
   });
-  analyzeButton.addEventListener('click', async () => {
-    if (analyzeButton.disabled) return;
+  async function startAnalysis(focus) {
+    const archived = focus && activeAnalysisTab === 1 && savedAnalysis && savedSelect.value;
+    if (analyzeButton.disabled && (!archived || !analysisAvailable || running || analysisRunning
+        || analysisSubmitting || followupPending || !consent.checked || !batchModel.value)) {
+      if (focus) throw Error(!consent.checked ? '원래 분석 화면에서 전송에 동의해 주세요.' : '현재 분석을 시작할 수 없습니다.');
+      return;
+    }
+    focusedAnalysis = focus?.controls || null;
     analysisSubmitting = true;
     analysisRevision++;
     analysisRunning = true;
     analysisJobId = null;
-    currentAnalysis = {status:'running'};
     enabled();
-    renderAnalysisTab();
-    analysisStatus.textContent = overviewMode ? '' : '요청 시점까지의 기록을 분석하고 있습니다.';
+    if (!focus) {
+      currentAnalysis = {status:'running'};
+      renderAnalysisTab();
+      analysisStatus.textContent = overviewMode ? '' : '요청 시점까지의 기록을 분석하고 있습니다.';
+    }
     const model = batchModel.value;
     try {
+      if (archived && (focusedSavedId !== archived || focusedSavedBatch !== batchId)) {
+        const {id} = await api('verify-followup', {id:archived});
+        clearTimeout(batchPollTimer);
+        batchId = activeRunId = focusedSavedBatch = id;
+        focusedSavedId = archived;
+      }
+      const selectedSources = savedRunsPicker.open ? selectedSavedRuns : [];
+      const sources = focus ? (archived ? [] : analysisSources) : selectedSources;
       const job = await api('verify-batch-analysis', {id:batchId, consent:consent.checked,
-        question:analysisQuestion.value, model, thinking_level:batchEffort.value,
-        saved_runs:savedRunsPicker.open ? selectedSavedRuns : []});
+        question:focus?.question ?? analysisQuestion.value, model, thinking_level:batchEffort.value,
+        ...(focus ? {answer_excerpt:focus.excerpt} : {}), saved_runs:sources});
       batchId = job.id;
       analysisJobId = job.analysis_id;
+      if (!focus) analysisSources = sources;
+      focus?.controls.ready();
     } catch (error) {
-      currentAnalysis = {status:'error'};
-      if (activeAnalysisTab === 0) renderAnalysisTab();
-      analysisStatus.textContent = error.message;
+      if (focus) {
+        focus.controls.finish('', error.message);
+        focusedAnalysis = null;
+      } else {
+        currentAnalysis = {status:'error'};
+        if (activeAnalysisTab === 0) renderAnalysisTab();
+        analysisStatus.textContent = error.message;
+      }
       analysisRunning = false;
     } finally {
       analysisSubmitting = false;
       enabled();
       if (analysisRunning) pollBatch(batchId);
     }
+  }
+  analyzeButton.addEventListener('click', () => startAnalysis());
+  window.bindAnalysisFullscreen(fullscreenButton, report, {
+    historyButton:analysis.querySelector('[data-excerpt-history]'),
+    ask:(question, excerpt, controls) => startAnalysis({question, excerpt, controls}).catch(error => controls.finish('', error.message)),
+    stop:() => analysisStopButton.click(),
   });
-  window.bindAnalysisFullscreen(fullscreenButton, report);
   copyButton.addEventListener('click', async () => {
     if (!reportSource) return;
     try {

@@ -5,6 +5,13 @@ import json
 from Automation.LogAnalysisIndex import safe_data
 
 
+def read_answer_excerpt(request):
+    excerpt = request.get("answer_excerpt", "")
+    if not isinstance(excerpt, str) or len(excerpt) > 5000:
+        raise ValueError("답변의 인용 부분은 5000자 이내로 선택해 주세요.")
+    return excerpt.strip()
+
+
 class AnalysisConversation:
     def __init__(self):
         self.turns = deque(maxlen=6)

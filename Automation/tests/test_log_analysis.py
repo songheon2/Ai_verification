@@ -7,11 +7,11 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
 
 from Automation.AnalyzeLogs import (
-    DEFAULT_MODEL, GeminiClient, NoRedirect, analyze, bounded, build_parser, main,
+    DEFAULT_MODEL, GeminiClient, ModelCatalogCache, NoRedirect, analyze, bounded, build_parser, main,
 )
 from Automation.LogAnalysisIndex import MAX_LINE_BYTES, RunIndex, safe_data
 
@@ -70,6 +70,7 @@ class LogAnalysisTests(unittest.TestCase):
         for instruction in (individual, batch, overview):
             self.assertIn("맨 위에 마크다운 제목 `## 결과 요약`", instruction)
             self.assertIn("첫 문장에 질문의 결론", instruction)
+            self.assertIn("분석 절차와 답변 구성을 소개하거나 작업을 정리했다고 알리는 문장을 쓰지 마세요", instruction)
             self.assertIn("핵심 결과를 1~3문장", instruction)
             self.assertIn("질문에 답하거나 관찰을 해석하는 데 꼭 필요한 경우에만 언급", instruction)
             self.assertIn("문장마다 한 문단", instruction)
@@ -405,6 +406,10 @@ class LogAnalysisTests(unittest.TestCase):
             {"name": "models/gemini-3.5-flash", "supportedGenerationMethods": ["generateContent"]},
             {"name": "models/gemini-4-hydrogen", "supportedGenerationMethods": ["generateContent"]},
             {"name": "models/gemini-4-carbon", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-4-helium", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-5.1-new-preview-2027", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-3.8-flash-tts", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-4-helium-image", "supportedGenerationMethods": ["generateContent"]},
             {"name": "models/gemini-3.1-flash-lite", "supportedGenerationMethods": ["generateContent"]},
             {"name": "models/gemini-image", "supportedGenerationMethods": ["generateContent"]},
             {"name": "models/gemini-embedding", "supportedGenerationMethods": ["embedContent"]},
@@ -412,13 +417,26 @@ class LogAnalysisTests(unittest.TestCase):
         with patch.object(client.opener, "open", return_value=response) as send:
             listing = client.list_models()
         self.assertTrue(listing["selected_model_listed"])
-        self.assertEqual(listing["analysis_models"], [DEFAULT_MODEL, "gemini-3.8-flash", "gemini-3.5-flash", "gemini-4-hydrogen", "gemini-4-carbon"])
+        self.assertEqual(listing["analysis_models"], [DEFAULT_MODEL, "gemini-3.8-flash", "gemini-3.5-flash",
+                                                    "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-helium",
+                                                    "gemini-5.1-new-preview-2027"])
         self.assertEqual(listing["flash_models"], [DEFAULT_MODEL, "gemini-3.8-flash", "gemini-3.5-flash"])
         self.assertEqual(send.call_args.args[0].get_method(), "GET")
         self.assertIsNone(send.call_args.args[0].data)
         with patch.dict(os.environ, {"GEMINI_API_KEY": "private-key"}), patch("Automation.AnalyzeLogs.GeminiClient", return_value=client), patch.object(client, "list_models", return_value=listing), patch("Automation.AnalyzeLogs.RunIndex") as index, patch("sys.stdout"):
             self.assertEqual(main(["--check-api"]), 0)
             index.assert_not_called()
+
+    def test_model_catalog_reuses_first_listing_for_the_session(self):
+        cache = ModelCatalogCache()
+        load = Mock(return_value={"analysis_models": [DEFAULT_MODEL, "gemini-4-helium"]})
+        current = cache.get(load)
+        self.assertEqual(current["models"], [DEFAULT_MODEL, "gemini-4-helium"])
+        self.assertEqual(current["thinking_levels"]["gemini-4-helium"], ("default",))
+        load.return_value = {"analysis_models": ["gemini-4-neon"]}
+        self.assertEqual(cache.get(load), current)
+        load.assert_called_once()
+        self.assertEqual(ModelCatalogCache().get(load)["models"], ["gemini-4-neon"])
 
     def test_pasted_key_quotes_are_normalized_invalid_characters_rejected(self):
         self.assertEqual(GeminiClient('  "private-key"  ').key, "private-key")
@@ -450,6 +468,7 @@ class LogAnalysisTests(unittest.TestCase):
         self.assertEqual(GeminiClient("key", model="gemini-2.5-flash").generation_config()["thinkingConfig"], {"thinkingBudget": 512})
         self.assertEqual(GeminiClient("key", thinking_level="high").generation_config()["thinkingConfig"], {"thinkingLevel": "HIGH"})
         self.assertEqual(GeminiClient("key", model="gemini-4-hydrogen", thinking_level="xhigh").generation_config()["thinkingConfig"], {"thinkingLevel": "xhigh"})
+        self.assertEqual(GeminiClient("key", model="gemini-4-helium").generation_config(), {})
         with self.assertRaises(ValueError):
             GeminiClient("key", model="gemini-3.8-flash", thinking_level="minimal")
 

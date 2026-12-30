@@ -75,7 +75,7 @@ class VerificationLauncherTests(unittest.TestCase):
 
         harness = r'''<script>(async()=>{
 const out=document.createElement('pre');out.id='overview-test';
-async function wait(test){for(let i=0;i<200;i++){if(test())return;await new Promise(r=>setTimeout(r,40));}throw Error('timeout');}
+async function wait(test,label=''){for(let i=0;i<200;i++){if(test())return;await new Promise(r=>setTimeout(r,40));}throw Error('timeout '+label);}
 try{
  const panel=document.getElementById('verify-batch-analysis');
  const model=panel.querySelector('[data-batch-model]'), analyze=panel.querySelector('[data-analyze]');
@@ -83,6 +83,28 @@ try{
  const report=panel.querySelector('[data-report]'), question=panel.querySelector('textarea');
  const picker=panel.querySelector('[data-saved-runs-picker]'), savedRuns=picker.querySelector('select');
  await wait(()=>!panel.hidden&&!model.disabled);
+ const guide=document.getElementById('verify-catalog-guide');
+ const guideToggle=document.querySelector('[aria-controls="verify-catalog-guide"]');
+ if(!guide.hidden||guideToggle.textContent!=='!')throw Error('catalog help is initially closed');
+ guideToggle.click();
+ if(guide.hidden||guideToggle.getAttribute('aria-expanded')!=='true'||
+    !guide.textContent.includes('GitHub')||guide.textContent.includes('벤치마크')||
+    !guide.textContent.includes('Onnx/')||!guide.textContent.includes('Vnnlib/')||
+    guide.textContent.includes('Properties/')||guide.textContent.includes('SmokeTest')||guide.textContent.includes('xor_network.bin'))
+   throw Error('catalog help only shows generic local file registration');
+ const guideFont=getComputedStyle(guide).fontFamily;
+ if(!guideFont.includes('Noto Sans KR')||getComputedStyle(guide.querySelector('code')).fontFamily!==guideFont||
+    getComputedStyle(document.querySelector('h1')).fontFamily!==guideFont||
+    !(await document.fonts.load('13px "Noto Sans KR"')).length)
+   throw Error('launcher uses the same bundled font for title, text, and paths');
+ guideToggle.click();
+ if(!guide.hidden)throw Error('catalog help can be closed');
+ const stopBox=document.querySelector('[data-stop]').getBoundingClientRect();
+ const shutdownBox=document.querySelector('[data-shutdown]').getBoundingClientRect();
+ if(Math.abs(stopBox.top-shutdownBox.top)>1||shutdownBox.left<stopBox.right)throw Error('shutdown is beside verify stop');
+ const engine=document.querySelector('#verify-picker select[name="engine"]').closest('label').getBoundingClientRect();
+ const timeout=document.querySelector('#verify-picker input[name="timeout"]').closest('label').getBoundingClientRect();
+ if(timeout.top<engine.bottom||Math.abs(timeout.left-engine.left)>1)throw Error('engine and timeout must use separate rows');
  if(analyze.textContent!=='질문하기'||!analyze.disabled)throw Error('label or consent gate');
  await wait(()=>model.value);
  const consent=panel.querySelector('input[type=checkbox]');
@@ -109,6 +131,41 @@ try{
  const fullscreen=panel.querySelector('dialog.llm-fullscreen[open]');
  if(!fullscreen?.querySelector('article').textContent.includes('그럼 GLPK의 역할은?'))throw Error('full-screen report');
  fullscreen.querySelector('button').click();
+ const source = report.querySelector('p').firstChild;
+ source.parentElement.scrollIntoView({block:'center',behavior:'instant'});
+ const selection = getSelection();
+ selection.setBaseAndExtent(source, 3, source, 10);
+ await wait(()=>panel.querySelector('.llm-excerpt-action:popover-open'),'selection button');
+ panel.querySelector('.llm-excerpt-action:popover-open').click();
+ const dialog = panel.querySelector('dialog.llm-with-excerpt[open]');
+ const pane = dialog?.querySelector('.llm-excerpt-pane');
+ const quote = source.textContent.slice(3, 10);
+ if(!pane || pane.querySelector('blockquote').textContent!==quote)throw Error('exact selected excerpt');
+ if(pane.getBoundingClientRect().left<dialog.querySelector('article').getBoundingClientRect().right-1)throw Error('answer is not beside the original');
+ await new Promise(r=>setTimeout(r,25));
+ if(!pane.querySelector('.llm-excerpt-answer').hidden)throw Error('selecting sent a question');
+ pane.querySelector('textarea').value='이 부분을 설명해 주세요.';
+ pane.querySelector('form').requestSubmit();
+ await wait(()=>pane.querySelector('.llm-excerpt-answer').textContent.includes('답변 이 부분을 설명해 주세요.'),'excerpt reply');
+ const toggle=dialog.querySelector('.llm-excerpt-toggle');
+ toggle.click();
+ if(!pane.hidden||dialog.classList.contains('llm-with-excerpt'))throw Error('the focus pane did not collapse');
+ toggle.click();
+ if(pane.hidden||!pane.querySelector('.llm-excerpt-answer').textContent.includes('답변 이 부분을 설명해 주세요.'))
+   throw Error('expanding did not restore the focused reply');
+ if(!dialog.querySelector('article').textContent.includes('그럼 GLPK의 역할은?') ||
+    report.querySelector('p').firstChild!==source || question.value!=='그럼 GLPK의 역할은?')throw Error('original answer or draft was replaced');
+ dialog.querySelector('header button').click();
+ await ask('다른 질문으로 넘어갑니다.');
+ panel.querySelector('[data-excerpt-history]').click();
+ const historyDialog=panel.querySelector('dialog[open]'), history=historyDialog?.querySelector('aside[aria-label="선택 질문 기록"]');
+ if(!history?.querySelector('article').textContent.includes('답변 이 부분을 설명해 주세요.')||
+    history.querySelector('blockquote').textContent!==quote||
+    !historyDialog.querySelector(':scope > article').textContent.includes('다른 질문으로 넘어갑니다.'))
+   throw Error('focused answer must remain visible beside a new main answer');
+ if(!history.querySelector('select').selectedOptions[0].textContent.includes('선택 '+quote)||
+    history.querySelector('.llm-excerpt-preview span').textContent!==quote)throw Error('history shows the selected text beside the question');
+ historyDialog.querySelector('header button').click();
  if(!document.querySelector('[data-runs]').hidden)throw Error('fake run appeared');
  out.textContent='PASS';
 }catch(error){out.textContent='FAIL '+error.message;}document.body.append(out);
@@ -121,7 +178,7 @@ try{
                 patch.object(self.app.verification, "_launch") as launch:
             try:
                 browser = subprocess.run([
-                    chromium_path(), "--headless", "--no-sandbox", "--disable-gpu", "--no-first-run",
+                    chromium_path(), "--headless", "--no-sandbox", "--disable-gpu", "--no-first-run", "--window-size=1280,860",
                     f"--user-data-dir={self.workspace / 'overview-profile'}", "--virtual-time-budget=18000",
                     "--dump-dom", f"http://127.0.0.1:{self.server.server_port}/s/{self.app.token}/",
                 ], capture_output=True, timeout=30)
@@ -142,6 +199,9 @@ try{
         self.assertEqual(sent[2]["runs"], [])
         self.assertTrue(sent[0]["project_structure"]["verification_flow"])
         self.assertEqual([turn["question"] for turn in sent[2]["session_conversation"]], ["현재 검증기의 구조는?"])
+        self.assertEqual(len(sent), 5)
+        self.assertEqual(sent[3]["question"], "이 부분을 설명해 주세요.")
+        self.assertEqual(sent[3]["answer_excerpt"], "그럼 GLPK")
 
     def test_catalog_choice_is_local_and_starts_one_validated_process(self):
         status, page = self.request("")
@@ -320,7 +380,10 @@ try{
         with patch.object(launcher, "_worker_state", return_value={"dashboard": dashboard}):
             outcome = launcher._finish_worker(1, log, stopped=False)
         self.assertEqual(outcome["diagnostic"]["code"], "GLPK_LOAD_ERROR")
-        self.assertEqual(json.loads(manifest.read_text(encoding="utf-8"))["status"], "ERROR")
+        saved = json.loads(manifest.read_text(encoding="utf-8"))
+        self.assertEqual(saved["status"], "ERROR")
+        self.assertEqual(saved["error"], outcome["error"])
+        self.assertEqual(saved["diagnostic"], outcome["diagnostic"])
         status_script = dashboard.with_suffix(".status.js").read_text(encoding="utf-8")
         self.assertIn('"ERROR"', status_script)
         self.assertIn("DLL blocked", status_script)
@@ -425,6 +488,28 @@ try{
                          ["prop_1.vnnlib.gz", "prop_2.vnnlib", "prop_3.vnnlib.gz", "prop_10.vnnlib.gz"])
         self.assertEqual([entry["label"] for entry in choices["models"] if "_2_" in entry["label"]],
                          ["network_2_1.onnx", "network_2_2.onnx", "network_2_10.onnx"])
+
+    def test_local_catalog_can_select_the_bundled_xor_network(self):
+        xor_root = self.workspace / "Automation" / "SmokeTest"
+        xor_root.mkdir(parents=True)
+        model = self.workspace / "xor_network.bin"
+        prop = xor_root / "xor_relu_split.vnnlib"
+        for path in (model, prop, xor_root / "relu_smoke.onnx"):
+            path.touch()
+        launcher = self.app.verification
+        choices = launcher.catalog("local")
+        self.assertEqual([entry["label"] for entry in choices["models"]],
+                         ["SmokeTest/relu_smoke.onnx", "xor_network.bin"])
+        selection = {"group": "local", "model": choices["models"][1]["id"],
+                     "property": choices["properties"][0]["id"], "engine": "glpk", "timeout": 600}
+        selected_model, selected_prop, *_ = launcher._resolve(selection)
+        self.assertEqual((selected_model.path, selected_prop.path), (model.resolve(), prop.resolve()))
+        missing = self.workspace / "missing-benchmarks"
+        local_launcher = VerificationLauncher(self.workspace, missing)
+        catalog = local_launcher.catalog()
+        self.assertEqual(catalog["groups"], [{"id": "local", "label": "로컬 파일"}])
+        self.assertNotIn("benchmark_directory", catalog)
+        self.assertEqual(local_launcher.catalog("local"), choices)
 
     def test_batch_runs_in_order_and_sends_all_summaries_only_after_consent(self):
         (self.group / "network_2.onnx").touch()

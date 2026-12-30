@@ -39,6 +39,15 @@ try{
  const graph=document.querySelector('.simplex-section');
  const image=document.getElementById('simplex-dashboard');
  const header=document.querySelector('header');
+ const excerpt=panel.querySelector('.llm-excerpt-action');
+ if(!excerpt||getComputedStyle(excerpt).display!=='none'||excerpt.getClientRects().length)throw Error('unopened selection action is visible');
+ const model=panel.querySelector('#llm-model-label'), effort=panel.querySelector('#llm-effort-label');
+ model.hidden=effort.hidden=false;
+ const topic=panel.querySelector('#llm-topic').getBoundingClientRect();
+ const round=panel.querySelector('#llm-round').getBoundingClientRect();
+ if(Math.abs(topic.top-round.top)>1||round.left<topic.right||topic.top<=Math.max(model.getBoundingClientRect().bottom,effort.getBoundingClientRect().bottom))
+   throw Error('analysis topic and round should share a row below model settings');
+ model.hidden=effort.hidden=true;
  for(let i=0;i<50&&!image.naturalWidth;i++)await new Promise(r=>setTimeout(r,20));
  if(!image.naturalWidth)throw Error('missing graph image');
  const first=panel.getBoundingClientRect(),chart=graph.getBoundingClientRect();
@@ -434,6 +443,10 @@ try{
         node = {"event": "branch_start", "round_index": 1, "depth": 1, "layer": 1, "index": 0,
                 "variable": "z1_0", "phase": "+"}
         change = {"variable": "z6_17", "layer": 6, "index": 17, "role": "z"}
+        initial = [
+            {"variable": "z1_0", "layer": 1, "index": 0, "role": "z", "before": [-3, 3], "after": [-2.1259, 2.1255]},
+            {"variable": "z1_1", "layer": 1, "index": 1, "role": "z", "before": [-3, 3], "after": [-2.1238, 2.1234]},
+        ]
         self.write(name, [
             dict(node, branch_id="first", split_number=18, time_ns=1),
             {"event": "branch_end", "branch_id": "first", "result": "UNSAT", "time_ns": 2},
@@ -446,6 +459,23 @@ try{
             {"event": "relu_mechanism", "kind": "settings", "round_index": 1, "time_ns": 6},
             dict(node, branch_id="sibling", split_number=109, phase="-", time_ns=7),
             {"event": "branch_end", "branch_id": "sibling", "result": "UNSAT", "time_ns": 8},
+            {"event": "relu_mechanism", "kind": "bound_updates", "round_index": 1, "time_ns": 0,
+             "depth": 0, "source": "initial", "changes": initial},
+            {"event": "relu_mechanism", "kind": "bounds", "round_index": 1, "time_ns": 1,
+             "depth": 0, "source": "initial", "ranges": [dict(item, state="unstable") for item in initial]},
+        ])
+        self.write("relu_events.jsonl", [
+            {"event": "+", "layer": 1, "index": 0, "split_id": "trace-1"},
+            {"event": "+", "layer": 1, "index": 1, "split_id": "trace-2"},
+        ])
+        progress = "solver_progress.jsonl"
+        events = [json.loads(line) for line in (self.run / progress).read_text(encoding="utf-8").splitlines()]
+        self.write(progress, [*events,
+            {"event": "theory_result", "round": 2, "result": "THEORY_SAT",
+             "inequalities": [{"coeffs": {"x0": -1}, "lower": -1}, {"coeffs": {"out": -1}, "lower": 0}]},
+            {"event": "solver_end", "status": "SAT",
+             "model": {"x0": 1, "out": -4.27418944, "z1_0": 2.1255, "h1_0": 2.1255},
+             "witness_context": {"inputs": {"X_0": {"coeffs": {"x0": 1}}}, "outputs": {"Y_0": "out"}}},
         ])
         reader = BranchLogReader(self.run / name)
         reader.read()
@@ -453,13 +483,29 @@ try{
         write_relu_search_tree_html(reader.trace, tree, overall_status="UNSAT",
                                     mechanism_panels=("bounds",), live_bound_history=LiveBoundHistory(tree))
         self.app.client_factory = lambda _progress: FakeClient(
-            answer([{"functionCall": {"name": "query_events", "args": {"file": name, "limit": 8}}}]),
-            answer([{"text": f"트리 분기입니다. [run:{name}:3] [run:{name}:8] [run:{name}:2]\n\n"
+            answer([{"functionCall": {"name": "query_events", "args": {"file": name, "limit": 10}}},
+                    {"functionCall": {"name": "query_events", "args": {"file": progress, "limit": 8}}},
+                    {"functionCall": {"name": "query_events", "args": {"file": "relu_events.jsonl", "limit": 2}}}]),
+            answer([{"text": "## 결과 요약\n\n검증 흐름을 확인했습니다.\n\n### 1. 전체 흐름\n\n"
+                             f"L1:N0의 트리 분기입니다. [run:{name}:3] [run:{name}:8] [run:{name}:2]\n\n"
                              f"두 번째 경계 변경입니다. [run:{name}:4#2] [run:{name}:4#2]\n\n"
-                             f"중복 분기와 변경입니다. [run:{name}:5] [run:{name}:4#2]\n\n"
+                             f"중복 분기와 변경입니다. [run:{name}:5] [run:{name}:4#2] "
+                             "[run:relu_events.jsonl:1] [run:relu_events.jsonl:2] [run:relu_events.jsonl:1]\n\n"
                              f"첫 번째 경계 변경입니다. [run:{name}:4#1]\n\n"
-                             f"출력 경계 변경입니다. [run:{name}:4#3]\n\n"
-                             f"위치가 없는 기법과 모호한 기록입니다. [run:{name}:6] [run:{name}:4] [run:{name}:999]"}]),
+                             f"#### 경계 유도 세부\n\n출력 경계 변경입니다. [run:{name}:4#3]\n\n"
+                             f"위치가 없는 기법과 모호한 기록입니다. [run:{name}:6] [run:{name}:4] [run:{name}:999]\n\n"
+                             f"초기 경계 유도에서 `L1:N0`의 입력 경계와 L1:N1의 입력 경계가 좁혀졌습니다. "
+                             f"**참고:** [run:{name}:10#1] 분기 `+`의 판정은 `SAT`입니다. "
+                             "`11개` 행과 `18개` 변수, 4단계, `z`, `h`, h, `h = 0.5`, `0.000초`입니다.\n\n"
+                             f"참고: [run:{name}:10#2]\n\n"
+                             f"`L6:N17`의 입력 경계와 `L6:N17`의 출력 경계입니다. [run:{name}:4#2] [run:{name}:4#3]\n\n"
+                             "### 2. 판정\n\n이론 제약에서 충돌이 발생했습니다. "
+                             f"[run:solver_progress.jsonl:1] [run:solver_progress.jsonl:6] [run:{name}:10#1]\n\n"
+                             "### 3. 반례 확인\n\n"
+                             "입력 `X_0 = 1`, L1:N0에서 `z = 2.1255`, 출력 `Y_0 = -4.2741894`, COUNTEREXAMPLE입니다. [run:solver_progress.jsonl:8]\n\n"
+                             "조건 `X_0 <= 1`과 `Y_0 <= 0`입니다. [run:solver_progress.jsonl:7]\n\n"
+                             "입력 `X_0 = 1`은 상한이며, 입력 `X_0 = 0`이라는 값은 대응하지 않습니다.\n\n"
+                             "### 4. 값 재확인\n\n기록된 출력은 `Y_0 = -4.2741894`입니다."}]),
         )
         page = self.run / "relu_realtime.html"
         harness = r'''<script>(async()=>{
@@ -471,19 +517,29 @@ try{
  await wait(()=>tree.contentDocument?.querySelectorAll('#tree summary').length===3&&bounds.contentDocument?.getElementById('boundsValue'),'frames');
  $('llm-consent').click();await wait(()=>!$('llm-start').disabled,'analysis button');$('llm-start').click();
  const report=$('llm-result');
- await wait(()=>report.querySelectorAll('p .llm-references button').length===6,'unique verified links');
- const labels=[...report.querySelectorAll('p:first-child .llm-references > button')].map(button=>button.textContent);
- if(labels.length!==3||!labels[0].endsWith('Split #109 · 활성')||!labels[1].endsWith('Split #109 · 비활성')||
+ await wait(()=>report.querySelectorAll('.llm-references button').length===15,'unique verified links');
+ const groups=[...report.querySelectorAll(':scope > .llm-references')], paragraphs=report.querySelectorAll(':scope > p');
+ const headings=report.querySelectorAll(':scope > h3');
+ if(groups.length!==4||headings[1].previousElementSibling!==groups[0]||headings[2].previousElementSibling!==groups[1]||
+    headings[3].previousElementSibling!==groups[2]||report.lastElementChild!==groups[3]||
+    groups[0].querySelectorAll('button').length!==10||report.querySelector('p .llm-references'))
+   throw Error('group citations at the end of each major section');
+ const labels=[...groups[0].querySelectorAll('.llm-citation')].map(button=>button.textContent);
+ if(!labels[0].endsWith('Split #109 · 활성')||!labels[1].endsWith('Split #109 · 비활성')||
     !labels[2].endsWith('Split #18 · 활성'))throw Error('separate reference buttons identify exact branches');
- if(report.querySelectorAll('.llm-references').length!==4||report.textContent.includes('검증 기법 · R1'))throw Error('ambiguous or duplicate citation');
- const inputLink=report.querySelector('p:nth-child(2) .llm-citation'), outputLink=report.querySelector('p:nth-child(5) .llm-citation');
- if(inputLink.textContent!=='R1의 L6 N17 경계 유도 · z (입력)'||outputLink.textContent!=='R1의 L6 N17 경계 유도 · h (출력)')throw Error('distinct input and output labels');
+ if(new Set(labels).size!==labels.length||labels.filter(label=>label.startsWith('ReLU 분기 이력')).length!==2)
+   throw Error('distinguish separately cited splits without duplicate labels');
+ if(report.textContent.includes('검증 기법 · R1'))throw Error('ambiguous or duplicate citation');
+ if(paragraphs[1].querySelector('.llm-inline-reference')||!paragraphs[1].querySelector('span.llm-neuron-token'))
+   throw Error('ambiguous branch should have a token without an inline destination');
+ const inputLink=groups[0].querySelector('[data-citation-ref$=":4#2"]'), outputLink=groups[0].querySelector('[data-citation-ref$=":4#3"]');
+ if(!inputLink.textContent.startsWith('R1의 L6 N17 경계 유도 · z (입력)')||outputLink.textContent!=='R1의 L6 N17 경계 유도 · h (출력)')throw Error('distinct input and output labels');
  if(!window.formatLogAnalysisCitationLabel({topic:'mechanisms',label:'경계 유도',variable:'h6_17'}).endsWith('h (출력)'))throw Error('saved reference label');
- const branch=report.querySelector('p .llm-references button');
+ const branch=groups[0].querySelector('button');
  branch.click();
  await wait(()=>tree.contentDocument.activeElement?.closest('details')?.dataset.id==='2','exact branch');
  $('llm-fullscreen').click();
- document.querySelector('dialog[open] p:nth-child(2) .llm-references button').click();
+ document.querySelector('dialog[open] .llm-references [data-citation-ref$=":4#2"]').click();
  await wait(()=>bounds.contentDocument.getElementById('boundsValue').textContent.includes('변경 #2'),'exact bound change');
  const field=id=>bounds.contentDocument.getElementById(id);
  if(field('boundSearchControls').hidden||field('boundRound').selectedOptions[0].textContent!=='R1'||
@@ -493,6 +549,48 @@ try{
  outputLink.click();
  await wait(()=>field('boundsValue').textContent.includes('변경 #3'),'exact output bound change');
  if(field('boundNeuronSearch').value!=='17 (h)')throw Error('output variable search');
+ const initial=paragraphs[7];
+ const links=[...initial.querySelectorAll('.llm-inline-reference')];
+ if(links.map(link=>link.textContent).join(',')!=='L1:N0,L1:N1')throw Error('each neuron gets its own link');
+ if([...initial.querySelectorAll('code')].map(el=>el.textContent).join(',')!=='0.5,0.000초'||
+    [...initial.querySelectorAll('strong')].map(el=>el.textContent).join(',')!=='11개,18개,4단계,z,h,h,h'||
+    !initial.textContent.includes('분기 +의 판정은 SAT입니다.'))throw Error('distinguish status, counts, and precise values');
+ if(initial.textContent.includes('참고:'))throw Error('raw citation label leaked in the paragraph');
+ const dpll=[...groups[1].querySelectorAll('button')].map(button=>button.textContent);
+ if(dpll.length!==2||!dpll[0].includes('R1 · CONFLICT')||!dpll[1].includes('L1 N0 초기 경계 유도'))
+   throw Error('hide generic DPLL references and keep the reused citation in the new section');
+ if(links.some(link=>getComputedStyle(link).backgroundColor==='rgba(0, 0, 0, 0)'||getComputedStyle(link).borderTopWidth==='0px'))
+   throw Error('inline neuron links should look like boxed tokens');
+ links[0].click();
+ await wait(()=>field('boundNeuronSearch').value==='0 (z)','initial bound for L1:N0');
+ if(!links[0].classList.contains('llm-reference-active')||!groups[0].querySelector('[data-citation-ref$=":10#1"]').classList.contains('llm-reference-active')||
+    groups[1].querySelector('[data-citation-ref$=":10#1"]').classList.contains('llm-reference-active'))
+   throw Error('highlight only the clicked token and its reference in the same section');
+ links[1].click();
+ await wait(()=>field('boundNeuronSearch').value==='1 (z)','initial bound for L1:N1');
+ const roles=[...paragraphs[8].querySelectorAll('.llm-inline-reference')];
+ if(roles.length!==2||!roles[0].dataset.citationRef.endsWith('#2')||!roles[1].dataset.citationRef.endsWith('#3'))
+   throw Error('input and output mentions must open different records for the same neuron');
+ const witness=paragraphs[10], constraints=paragraphs[11], repeated=paragraphs[12];
+ const neuron=witness.querySelector('[data-citation-detail="L1:N0"]');
+ if(!neuron||!witness.querySelector('[data-citation-detail="Y_0"]')||!witness.textContent.includes('COUNTEREXAMPLE')||
+    witness.querySelectorAll('.llm-inline-reference').length!==4)throw Error('witness assignments, neuron, and verdict must be linked');
+ if(![...witness.querySelectorAll('strong')].some(el=>el.textContent==='z')||
+    ![...witness.querySelectorAll('code')].some(el=>el.textContent==='2.1255')||
+    [...witness.querySelectorAll('code')].some(el=>el.textContent.startsWith('z =')))
+   throw Error('box the precise value separately from the bold z symbol');
+ neuron.click();
+ if(!groups[2].querySelector('output')?.textContent.includes('z = 2.1255 · h = 2.1255'))throw Error('exact hidden neuron values');
+ constraints.querySelector('[data-citation-detail="Y_0"]').click();
+ if(!groups[2].querySelector('output')?.textContent.includes('Y_0 <= 0'))throw Error('exact output constraint');
+ if(repeated.querySelectorAll('button').length!==1||repeated.querySelector('button').textContent!=='X_0 = 1')
+   throw Error('repeat verified assignments without linking a different value');
+ if(!paragraphs[13].querySelector('[data-citation-detail="Y_0"]')||groups[3].querySelectorAll('button').length!==1)
+   throw Error('a new section should retain verified detail repeated without a citation marker');
+ const preview=document.createElement('article');
+ const ref=links[0].dataset.citationRef;
+ window.renderLogAnalysisMarkdown(preview,`L1:N0 [${ref}]`,{[ref]:[{topic:'mechanisms',label:'R1의 L1 N0 경계 유도',item:1}]});
+ if(!preview.querySelector('.llm-inline-reference'))throw Error('saved location without structured neuron fields');
  out.textContent='PASS';
 }catch(error){out.textContent='FAIL '+error.message;}document.body.append(out);
 })();</script>'''
@@ -509,12 +607,23 @@ try{
         match = re.search(r'<pre id="reference-test">([^<]+)</pre>', dom)
         self.assertIsNotNone(match, dom[-1600:])
         self.assertEqual(match[1], "PASS")
+        path = next(self.output.glob("*/analysis.json"))
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        keys = [f"run:{name}:10#{item}" for item in (1, 2)]
+        for key in keys:
+            del saved["citation_targets"][key]
+        saved["citation_targets"]["run:solver_progress.jsonl:8"] = [
+            {"topic": "dpll", "label": "DPLL · Theory", "line": 8, "result": "SAT"}]
+        path.write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
+        restored = self.app.saved_result(path.parent.name)["citation_targets"]
+        self.assertEqual([(restored[key][0]["line"], restored[key][0]["item"]) for key in keys], [(9, 1), (9, 2)])
+        self.assertEqual(restored["run:solver_progress.jsonl:8"][0]["neurons"]["L1:N0"], {"z": 2.1255, "h": 2.1255})
 
     @unittest.skipUnless(chromium_path(), "Chromium is not installed")
     def test_browser_selects_analysis_model_without_verification_picker(self):
         from unittest.mock import Mock
 
-        self.app.model_catalog = lambda: {"analysis_models": [self.app.model, "gemini-3.8-flash"]}
+        self.app.model_catalog = Mock(return_value={"analysis_models": [self.app.model, "gemini-3.8-flash", "gemini-4-helium"]})
         used = []
         def client_for_model(model, _progress):
             used.append(model)
@@ -526,19 +635,30 @@ try{
 <script>(async()=>{
 const out=document.createElement('pre');out.id='picker-test';
 const $=id=>document.getElementById(id);
+let catalogRequests=0;
+const fetchRequest=window.fetch.bind(window);
+window.fetch=(url,...args)=>{
+ if(new URL(url,location.href).pathname.endsWith('/api/models'))catalogRequests++;
+ return fetchRequest(url,...args);
+};
 const wait=async (ready,label)=>{
  for(let i=0;i<300;i++){if(ready())return;await new Promise(r=>setTimeout(r,25));}
  throw Error('timeout '+label);
 };
 try{
  const model=$('llm-model');
- await wait(()=>model.options.length===2,'model catalog');
+ await wait(()=>model.options.length===3,'model catalog');
  if($('verify-picker'))throw Error('verification picker appeared');
  model.value='gemini-3.8-flash';
+ window.dispatchEvent(new Event('focus'));
+ model.dispatchEvent(new Event('pointerdown'));
+ model.dispatchEvent(new Event('focus'));
+ if(![...model.options].some(option=>option.value==='gemini-4-helium'))throw Error('model missing at startup');
  $('llm-consent').click();
  await wait(()=>!$('llm-start').disabled,'analysis button');
  $('llm-start').click();
  await wait(()=>$('llm-progress').textContent.includes('gemini-3.8-flash'),'selected model result');
+ if(catalogRequests!==1)throw Error('model catalog was not fetched exactly once');
  out.textContent='PASS';
 }catch(error){out.textContent='FAIL '+error.message;}document.body.append(out);
 })();</script></main></body></html>''', encoding="utf-8")
@@ -552,6 +672,7 @@ try{
         self.assertIsNotNone(match, dom[-1000:])
         self.assertEqual(match[1], "PASS")
         self.assertEqual(used, ["gemini-3.8-flash"])
+        self.app.model_catalog.assert_called_once()
         self.app.verification.catalog.assert_not_called()
         self.app.verification.start.assert_not_called()
 
@@ -1102,6 +1223,38 @@ try{
  assert(body.scrollTop>0&&fullscreen.scrollTop===0,'scroll the report while keeping the title fixed');
  fullscreen.querySelector('button').click();
  assert(!fullscreen.open&&nearTop(original,4),'closing restores the paragraph to the normal report');
+ original.scrollTop=0;
+ $('llm-fullscreen').click();
+ const followup=document.querySelector('dialog.llm-fullscreen[open]');
+ const excerpt=followup.querySelector('article strong');
+ getSelection().selectAllChildren(excerpt);
+ await wait(()=>followup.querySelector('.llm-excerpt-action:popover-open'),'select text in full screen');
+ followup.querySelector('.llm-excerpt-action:popover-open').click();
+ const side=followup.querySelector('.llm-excerpt-pane');
+ assert(side.querySelector('blockquote').textContent==='관찰','exact selected text');
+ assert(side.querySelector('.llm-excerpt-preview span').textContent==='관찰','follow-up composer identifies the selected section');
+ side.querySelector('textarea').value='선택한 말의 의미를 알려 주세요.';
+ const toggle=followup.querySelector('.llm-excerpt-toggle');
+ toggle.click();
+ assert(side.hidden&&!side.getClientRects().length&&toggle.getAttribute('aria-expanded')==='false'&&
+   followup.querySelector(':scope > article').getBoundingClientRect().width===innerWidth,'collapse expands the original report');
+ toggle.click();
+ assert(!side.hidden&&toggle.getAttribute('aria-expanded')==='true'&&
+   side.querySelector('textarea').value==='선택한 말의 의미를 알려 주세요.','expand preserves the question draft');
+ side.querySelector('form').requestSubmit();
+ await wait(()=>!side.querySelector('.llm-excerpt-answer').hidden,'focused response');
+ assert(followup.querySelector('article strong')===excerpt,'original fullscreen report was preserved');
+ side.querySelector('textarea').value='두 번째 선택 질문입니다.';
+ side.querySelector('form').requestSubmit();
+ await wait(()=>!side.querySelector('.llm-excerpt-answer').hidden,'second focused response');
+ followup.querySelector('header .llm-excerpt-history-button').click();
+ const history=followup.querySelector('aside[aria-label="선택 질문 기록"]'), menu=history.querySelector('select');
+ assert(menu.options.length===2 && history.querySelector('p').textContent==='두 번째 선택 질문입니다.','both focused questions appear in history');
+ assert([...menu.options].every(option=>option.textContent.includes('선택 관찰')),'question list includes the selected section');
+ menu.selectedIndex=1;menu.dispatchEvent(new Event('change'));
+ assert(history.querySelector('blockquote').textContent==='관찰'&&history.querySelector('p').textContent==='선택한 말의 의미를 알려 주세요.'&&
+   history.querySelector('article').textContent.includes('선택 항목 분석'),'first focused question can be reopened');
+ followup.querySelector('header button').click();
  assert($('llm-result-tag').textContent==='분석 완료','completion badge');
  assert(!$('llm-budget') && !$('llm-budget-meter') && !$('llm-progress').textContent.includes('API 1회'),'internal call count must not be displayed');
  assert($('llm-quota-link').href==='https://aistudio.google.com/rate-limit','provider quota link');
@@ -1111,6 +1264,10 @@ try{
  document.querySelector('[data-mechanism="bounds"]').click();
  await wait(()=>$('llm-result').textContent.includes('저장된 분석이 없습니다'),'selection');
  assert(!$('llm-result').textContent.includes('선택 항목 분석'),'no other-topic result leak');
+ $('llm-excerpt-history').click();
+ const historyDialog=document.querySelector('dialog[open]'), previous=historyDialog?.querySelector('aside select');
+ assert(previous?.options.length===2,'focused questions available after changing the primary analysis');
+ historyDialog.querySelector('header button').click();
  assert($('llm-consent').checked&&!$('llm-start').disabled,'selection change preserves consent');
  $('llm-layer').value='1';$('llm-layer').dispatchEvent(new Event('change'));
  assert($('llm-neuron').options.length===3,'actual neurons in selected layer');
@@ -1135,6 +1292,11 @@ try{
         self.assertIsNotNone(match, dom[-1000:])
         self.assertEqual(match[1], "PASS")
         opened.assert_called_once_with("https://aistudio.google.com/rate-limit", new=2)
+        self.assertEqual(len(self.clients), 3)
+        parts = [json.loads(part["text"]) for part in self.clients[1].requests[0][0][0]["parts"]]
+        self.assertIn({"answer_excerpt": "관찰"}, parts)
+        self.assertIn("선택한 말의 의미를 알려 주세요.", parts[0]["question"])
+        self.assertNotIn("answer_excerpt", self.app.results[scope_key({"topic": "simplex", "call_id": "simplex-1"})])
 
 
 if __name__ == "__main__":

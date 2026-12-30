@@ -37,7 +37,7 @@
     }
   }
   let inputBusy=false,inputComposing=false,inputTimer=null;
-  const editingTarget=element=>element?.matches?.('#llm-question,#llm-call');
+  const editingTarget=element=>element?.matches?.('#llm-question,#llm-call,.llm-excerpt-pane textarea');
   window.logAnalysisInputBusy=()=>inputBusy;
   function announceInput(active){
     if(inputBusy===active)return;
@@ -68,7 +68,7 @@
   consent.checked=false;
   try{consent.checked=sessionStorage.getItem(consentKey)==='1';}catch(_error){}
   let info=null, revision=0, busy=false,analysisText='',baseline=null,infoBusy=false;
-  let analysisJobId=null, analysisStopping=false;
+  let analysisJobId=null, analysisStopping=false, focusedAnalysis=null, displayedResult=null;
   let infoTimer=null,pendingInfo=null;
   const icons={analyze:['M12 3v4m0 10v4M3 12h4m10 0h4','m5.6 5.6 2.8 2.8m7.2 7.2 2.8 2.8m0-12.8-2.8 2.8m-7.2 7.2-2.8 2.8','m12 8 4 4-4 4-4-4Z'],
     history:['M3 11a9 9 0 1 1 2.6 7.4','M3 4v7h7','M12 7v5l3 2'],
@@ -84,32 +84,66 @@
   }
   const statusLabels={complete:'분석 완료',api_error:'API 오류',incomplete:'일부 응답',budget_exhausted:'호출 상한 도달',no_data:'기록 없음',blocked:'응답 차단'};
   function clearReport(message){
+    displayedResult=null;
     baseline=null;showSnapshot();
     analysisText='';$('llm-result').textContent=message;$('llm-copy').disabled=true;$('llm-fullscreen').disabled=true;
     $('llm-result-tag').textContent='대기';delete $('llm-result-tag').dataset.status;
   }
   const topic=$('llm-topic'),round=$('llm-round'),layer=$('llm-layer'),neuron=$('llm-neuron'),call=$('llm-call');
   const topicPanels=[['dpll-theory-dashboard','dpll'],['simplex-dashboard','simplex'],['relu-dashboard','relu'],['relu-tree-dashboard','tree'],['solver-mechanisms-dashboard','mechanisms']];
-  let citationTargets={}, citationRequest=0, pendingCitation=null, citationTimer;
-  function citationDetail(target){
+  let citationRequest=0, pendingCitation=null, citationTimer;
+  function citationDetail(target,selected){
     const interval=values=>Array.isArray(values)?`[${values[0]??'−∞'}, ${values[1]??'+∞'}]`:'';
-    return [window.formatLogAnalysisCitationLabel(target),
+    const label=window.formatLogAnalysisCitationLabel(target);
+    const values=Object.entries(target.values||{}).filter(([name])=>!selected||selected===name);
+    const neurons=Object.entries(target.neurons||{}).filter(([name])=>!selected||selected===name);
+    const conditions=(target.conditions||[]).filter(([name])=>!selected||selected===name);
+    if(values.length||neurons.length||conditions.length){
+      const number=value=>Number(value.toPrecision(12));
+      return [label,...values.map(([name,value])=>`${name} = ${number(value)}`),
+        ...neurons.map(([name,roles])=>`${name} · ${Object.entries(roles).map(([role,value])=>`${role} = ${number(value)}`).join(' · ')}`),
+        ...conditions.map(([name,op,bound])=>`${name} ${op} ${number(bound)}`)].join('\n');
+    }
+    if(target.topic==='dpll')return label;
+    return [label,
+      ...(target.topic==='relu'?[target.phase,target.observedAt]:[]),
       target.result,Number.isFinite(target.seconds)?`${Number(target.seconds.toPrecision(4))}초`:'',
       target.before&&target.after?`${interval(target.before)} → ${interval(target.after)}`:''].filter(Boolean).join(' · ');
+  }
+  function matchingCitation(button,candidate){
+    return candidate.dataset.citationKey===button.dataset.citationKey&&
+      candidate.dataset.citationGroup===button.dataset.citationGroup;
+  }
+  function highlightCitation(report,button){
+    for(const candidate of report.querySelectorAll('button[data-citation-key]')){
+      candidate.classList.toggle('llm-reference-active',matchingCitation(button,candidate));
+    }
   }
   panel.addEventListener('click',event=>{
     const button=event.target.closest('button[data-citation-ref]');
     if(!button)return;
-    const target=Object.hasOwn(citationTargets,button.dataset.citationRef)
-      && citationTargets[button.dataset.citationRef][Number(button.dataset.citationIndex)];
+    const selection=getSelection();
+    if(button.classList.contains('llm-inline-reference')&&selection&&!selection.isCollapsed&&button.contains(selection.anchorNode))return;
+    const report=button.closest('.llm-result');
+    const targets=report?.citationTargets;
+    const target=targets&&Object.hasOwn(targets,button.dataset.citationRef)
+      && targets[button.dataset.citationRef][Number(button.dataset.citationIndex)];
     if(!target)return;
+    highlightCitation(report,button);
+    const original=$('llm-result');
+    if(original!==report&&original.citationTargets===targets)highlightCitation(original,button);
     const frame=$(topicPanels.find(([,topic])=>topic===target.topic)?.[0]);
     clearTimeout(citationTimer);
     pendingCitation=null;
-    if(!frame){
-      const footer=button.closest('.llm-references');
-      const detail=footer.querySelector('output')||document.createElement('output');
-      detail.textContent=citationDetail(target);footer.append(detail);
+    if(!frame||target.initialRange||target.values||target.neurons||target.conditions){
+      const block=button.closest('p,li,th,td,h1,h2,h3,h4,h5,h6');
+      const chips=report.querySelectorAll('.llm-citation');
+      const matching=[...chips].find(chip=>matchingCitation(button,chip));
+      const location=matching?.closest('.llm-references')||block||button.parentElement;
+      const detail=location.querySelector('output')||document.createElement('output');
+      detail.className='llm-reference-detail';
+      detail.textContent=citationDetail(target,button.dataset.citationDetail);location.append(detail);
+      detail.scrollIntoView({block:'nearest'});
       return;
     }
     button.closest('dialog')?.close();
@@ -247,7 +281,7 @@
   let modelLevels={};
   const updateEffortOptions=()=>setAnalysisEffortOptions(effortSelect,
     modelLevels[modelSelect.value] || ((!modelSelect.value || modelSelect.value===info?.model) ? info?.thinking_levels : undefined));
-  let modelCatalogLoaded=false, modelCatalogPending=false, modelCatalogError='';
+  let modelCatalogLoaded=false, modelCatalogRequested=false, modelCatalogError='';
   async function api(path,body){
     const response=await fetch(new URL(path,endpoint),{cache:'no-store',
       signal:AbortSignal.timeout(20000),
@@ -261,42 +295,31 @@
     return api('open-ai-studio-quota', {});
   });
   async function loadModels(){
-    if(!info?.model_selection || modelCatalogLoaded || modelCatalogPending)return;
-    modelCatalogPending=true;
+    if(!info?.model_selection || modelCatalogRequested)return;
+    modelCatalogRequested=true;
     try{
       const {models,thinking_levels:levels}=await api('models');
       modelLevels=levels||{};
-      const current=modelSelect.value;
-      const choices=[...new Set(models)];
-      const modelOptions=choices.map(name=>new Option(name,name));
-      if(choices.includes(current)){
-        modelSelect.replaceChildren(...modelOptions);
-        modelSelect.value=current;
-      }else{
-        modelSelect.replaceChildren(new Option('모델 선택',''),...modelOptions);
-      }
+      window.setAnalysisModelOptions(modelSelect,models,info.model);
       updateEffortOptions();
       modelCatalogLoaded=true;
-      modelCatalogError=choices.length?'':'현재 키의 모델 목록에서 사용할 수 있는 모델이 없습니다.';
+      modelCatalogError=models.length?'':'현재 키의 모델 목록에서 사용할 수 있는 모델이 없습니다.';
     }catch(_error){
-      modelCatalogError='모델 목록 조회 실패 · 모델 목록을 다시 열면 재시도합니다.';
+      modelCatalogError='모델 목록을 불러오지 못했습니다. 시각화 화면을 다시 열어 주세요.';
     }finally{
-      modelCatalogPending=false;
       $('llm-connection').textContent=modelCatalogError;
       enabled();
     }
   }
-  modelSelect.addEventListener('pointerdown',loadModels);
-  modelSelect.addEventListener('focus',loadModels);
   modelSelect.addEventListener('change',()=>{updateEffortOptions();enabled();});
   let queuedReport=null;
   function display(result){
     if(inputBusy){queuedReport={result,version:revision};return;}
     if(result){
+      displayedResult=result;
       baseline=result.snapshot||null;showSnapshot();
       analysisText=String(result.analysis||'');
-      citationTargets=result.citation_targets||{};
-      window.renderLogAnalysisMarkdown($('llm-result'),analysisText,citationTargets);
+      window.renderLogAnalysisMarkdown($('llm-result'),analysisText,result.citation_targets);
       $('llm-copy').disabled=!analysisText;
       $('llm-fullscreen').disabled=!analysisText;
       $('llm-result-tag').textContent=statusLabels[result.status]||result.status;
@@ -425,7 +448,11 @@
   $('llm-close-saved').addEventListener('click',()=>{
     closeSavedResults();loadResult();$('llm-reload').focus();
   });
-  window.bindAnalysisFullscreen($('llm-fullscreen'),$('llm-result'));
+  window.bindAnalysisFullscreen($('llm-fullscreen'),$('llm-result'),{
+    historyButton:$('llm-excerpt-history'),
+    ask:(question,excerpt,controls)=>startAnalysis({question,excerpt,controls}).catch(error=>controls.finish('',error.message)),
+    stop:()=>$('llm-stop').click(),
+  });
   $('llm-copy').addEventListener('click',async()=>{
     try{await navigator.clipboard.writeText(analysisText);buttonLabel($('llm-copy'),'복사됨','copy');}
     catch(_error){buttonLabel($('llm-copy'),'복사 실패','copy');}
@@ -433,7 +460,10 @@
   });
   function showCancelledAnalysis(){
     analysisJobId=null;analysisStopping=false;busy=false;enabled();
-    if(savedPanel.hidden){
+    if(focusedAnalysis){
+      focusedAnalysis.finish('','분석을 중단했습니다.');
+      focusedAnalysis=null;
+    }else if(savedPanel.hidden){
       clearReport('분석을 중단했습니다.');
       $('llm-result-tag').textContent='중단됨';
       $('llm-progress').textContent='분석을 중단했습니다.';
@@ -446,47 +476,79 @@
     try{
       const state=await api('analyze-stop',{id});
       if(analysisJobId===id&&state.status==='cancelled')showCancelledAnalysis();
-    }catch(error){if(analysisJobId===id)$('llm-progress').textContent=error.message;}
+    }catch(error){if(analysisJobId===id){
+      if(focusedAnalysis)focusedAnalysis.failed(error.message);
+      else $('llm-progress').textContent=error.message;
+    }}
     finally{if(analysisJobId===id){analysisStopping=false;enabled();}}
   });
-  $('llm-start').addEventListener('click',async()=>{
-    if($('llm-start').disabled)return;
-    if(!savedPanel.hidden)closeSavedResults();
-    if(callInputTimer!==null){clearTimeout(callInputTimer);callInputTimer=null;changed();}
-    if(selectedItems.length&&info.selection_context!==true){
-      $('llm-progress').textContent='선택 정보 전달을 지원하도록 시각화 연결을 종료한 뒤 다시 실행해 주세요.';return;
+  async function startAnalysis(focus){
+    if($('llm-start').disabled){
+      if(focus)throw Error(!$('llm-consent').checked?'원래 분석 화면에서 전송에 동의해 주세요.':'분석을 시작할 수 없습니다. 원래 분석 화면의 연결 상태를 확인해 주세요.');
+      return;
     }
-    const selection=scope(), version=++revision;
-    const selected_items=selectedItems.map(({scope,text})=>({scope:{...scope},text}));
-    busy=true;enabled();$('llm-progress').textContent='분석을 시작합니다.';
-    clearReport('선택 항목을 분석 중입니다.');$('llm-result-tag').textContent='분석 중';
+    if(!focus){
+      if(!savedPanel.hidden)closeSavedResults();
+      if(callInputTimer!==null){clearTimeout(callInputTimer);callInputTimer=null;changed();}
+    }
+    const selection=(focus && displayedResult?.scope)||scope(), version=++revision;
+    const items=focus?(displayedResult?.selected_items||[]):selectedItems;
+    const selected_items=items.map(({scope,text})=>({scope:{...scope},text}));
+    if(selected_items.length&&info.selection_context!==true){
+      const message='선택 정보 전달을 지원하도록 시각화 연결을 종료한 뒤 다시 실행해 주세요.';
+      if(focus)throw Error(message);
+      $('llm-progress').textContent=message;return;
+    }
+    focusedAnalysis=focus?.controls||null;
+    busy=true;enabled();
+    if(!focus){
+      $('llm-progress').textContent='분석을 시작합니다.';
+      clearReport('선택 항목을 분석 중입니다.');$('llm-result-tag').textContent='분석 중';
+    }
     try{
-      const job=await api('analyze',{scope:selection,question:$('llm-question').value,selected_items,
+      const job=await api('analyze',{scope:selection,question:focus?.question??$('llm-question').value,selected_items,
+        ...(focus?{answer_excerpt:focus.excerpt}:{}),
         model:modelSelect.value||info.model,thinking_level:effortSelect.value,consent:$('llm-consent').checked});
       analysisJobId=job.id;enabled();
-      if(version===revision){baseline=job.snapshot;showSnapshot();}
+      focus?.controls.ready();
+      if(!focus&&version===revision){baseline=job.snapshot;showSnapshot();}
       const poll=async()=>{
         if(analysisJobId!==job.id)return;
         try{
           const state=await api('job?id='+encodeURIComponent(job.id));
           if(analysisJobId!==job.id)return;
-          if(version===revision&&savedPanel.hidden){baseline=state.snapshot||baseline;showSnapshot();}
+          if(!focus&&version===revision&&savedPanel.hidden){baseline=state.snapshot||baseline;showSnapshot();}
           if(state.status==='running'){setTimeout(poll,1000);return;}
           if(state.status==='cancelled'){showCancelledAnalysis();return;}
           analysisJobId=null;analysisStopping=false;
           busy=false;enabled();
+          if(focus){
+            focusedAnalysis=null;
+            focus.controls.finish(state.result?.analysis,state.error||statusLabels[state.result?.status]||'',state.result?.citation_targets);
+            return;
+          }
           // A result for the previous selection must never overwrite the current item.
           if(version!==revision)loadResult();
           else if(savedPanel.hidden){if(state.result)display(state.result);else $('llm-progress').textContent=state.error||state.status;}
         }catch(error){
           if(analysisJobId!==job.id)return;
-          if(version===revision)$('llm-progress').textContent=error.message;
-          if(error.status===404||error.status===403){analysisJobId=null;analysisStopping=false;busy=false;enabled();}
+          if(focus)focus.controls.failed(error.message);
+          else if(version===revision)$('llm-progress').textContent=error.message;
+          if(error.status===404||error.status===403){
+            analysisJobId=null;analysisStopping=false;busy=false;enabled();
+            focusedAnalysis=null;focus?.controls.finish('',error.message);
+          }
           else setTimeout(poll,1000);
         }
       };poll();
-    }catch(error){busy=false;enabled();if(version===revision)$('llm-progress').textContent=error.message;}
-  });
+    }catch(error){
+      busy=false;enabled();
+      focusedAnalysis=null;
+      if(focus)focus.controls.finish('',error.message);
+      else if(version===revision)$('llm-progress').textContent=error.message;
+    }
+  }
+  $('llm-start').addEventListener('click',()=>startAnalysis());
   for(const [id,value] of topicPanels){
     const heading=document.getElementById(id)?.closest('section')?.querySelector('h2');
     if(!heading)continue;

@@ -14,15 +14,15 @@ import time
 from urllib.parse import parse_qs, unquote, urlsplit
 import webbrowser
 
-from Automation.AnalyzeLogs import (DEFAULT_MODEL, GeminiClient, analysis_model_options, analyze, is_analysis_model,
+from Automation.AnalyzeLogs import (DEFAULT_MODEL, GeminiClient, ModelCatalogCache, analysis_model_options, analyze, is_analysis_model,
                                     load_gemini_api_key, model_thinking_levels, validate_thinking_level)
-from Automation.AnalysisConversation import AnalysisConversation
-from Automation.LogAnalysisCitations import navigation_targets, restore_tree_citations
+from Automation.AnalysisConversation import AnalysisConversation, read_answer_excerpt
+from Automation.LogAnalysisCitations import navigation_targets, restore_saved_citations
 from Automation.LogAnalysisIndex import safe_data
 from Automation.LiveLogAnalysis import LiveRunIndex
 from Automation.LogAnalysisScope import ScopedIndex, normalize_scope, scope_key
 from visualization.LogAnalysisPanel import install_panel
-from visualization.Fonts import apply_web_font
+from visualization.Fonts import FONT_ASSETS, FONT_DIRECTORY, WEB_FONT_DIRECTORY, apply_web_font
 from visualization.VerificationPicker import AI_STUDIO_QUOTA_URL
 from visualization.VisualizationMode import REALTIME_DIRECTORY, resolve_visualization_output
 
@@ -51,8 +51,7 @@ class AnalysisApp:
         self.client_factory = client_factory
         self.model_client_factory = model_client_factory
         self.model_catalog = model_catalog
-        self.model_lock = threading.Lock()
-        self.available_models = None
+        self.model_cache = ModelCatalogCache()
         self.verification = verification
         self.batch_max_calls = batch_max_calls
         if client_factory is None:
@@ -75,10 +74,10 @@ class AnalysisApp:
                 self._legacy_fingerprint = hashlib.sha256(str(self.root).encode() + legacy_result.read_bytes()).hexdigest()
         for path in sorted(self.output_dir.glob("*/analysis.json"), reverse=True)[:100]:
             saved = self._read_saved_answer(path, self._saved_fingerprints())
-            if saved is not None:
+            if saved is not None and not saved.get("answer_excerpt"):
                 key = scope_key(saved["scope"])
                 if key not in self.results:
-                    restore_tree_citations(saved)
+                    restore_saved_citations(saved)
                     self.results[key] = saved
 
     def _saved_fingerprints(self):
@@ -123,7 +122,7 @@ class AnalysisApp:
         with self.lock:
             if result is None or result["run_fingerprint"] not in self._saved_fingerprints():
                 return None
-        restore_tree_citations(result)
+        restore_saved_citations(result)
         return result
 
     def info(self):
@@ -140,11 +139,7 @@ class AnalysisApp:
     def models(self):
         if self.model_catalog is None:
             return analysis_model_options([self.model])
-        with self.model_lock:
-            if self.available_models is None:
-                listed = self.model_catalog()["analysis_models"]
-                self.available_models = tuple(analysis_model_options(listed)["models"])
-            return analysis_model_options(self.available_models)
+        return self.model_cache.get(self.model_catalog)
 
     def request_budget(self, used=0):
         used = max(0, int(used))
@@ -161,7 +156,7 @@ class AnalysisApp:
         model = request.get("model", self.model)
         if not is_analysis_model(model):
             raise ValueError("Gemini 3.5 이상 텍스트 모델을 선택해 주세요.")
-        if self.model_catalog is not None and model not in (self.available_models or ()):
+        if self.model_catalog is not None and model not in self.models()["models"]:
             raise ValueError("조회된 모델 목록에서 선택해 주세요.")
         if model != self.model and self.model_client_factory is None:
             raise ValueError("현재 분석 서버에서 지원하지 않는 모델입니다.")
@@ -194,6 +189,7 @@ class AnalysisApp:
         question = request.get("question", "")
         if not isinstance(question, str) or len(question) > 2000:
             raise ValueError("질문은 2000자 이내로 입력해 주세요.")
+        answer_excerpt = read_answer_excerpt(request)
         items = request.get("selected_items", [])
         if not isinstance(items, list) or len(items) > 20:
             raise ValueError("선택 항목은 최대 20개까지 전달할 수 있습니다.")
@@ -214,7 +210,7 @@ class AnalysisApp:
         with self.lock:
             if self.shutdown_requested.is_set():
                 raise RuntimeError("분석 화면을 종료하고 있습니다.")
-            if self.active:
+            if self.active and self.jobs[self.active]["status"] == "running":
                 raise RuntimeError("다른 분석이 실행 중입니다. 완료 후 다시 요청해 주세요.")
             # Freeze before acknowledging the button press, not after a queued worker starts.
             index = self.index.freeze()
@@ -230,7 +226,7 @@ class AnalysisApp:
                                  "snapshot": index.snapshot, "request_budget": budget,
                                  "progress": "선택 항목의 고정된 로그를 정리 중입니다."}
             self.executor.submit(self._work, job_id, scope, question, selected_items, index, fingerprint, model,
-                                 conversation, thinking_level, cancel)
+                                 conversation, thinking_level, cancel, answer_excerpt)
         return {"id": job_id, "snapshot": index.snapshot, "request_budget": budget, "model": model}
 
     def _cancel_active(self):
@@ -252,7 +248,8 @@ class AnalysisApp:
                 self._cancel_active()
             return {"status": self.jobs[job_id]["status"]}
 
-    def _work(self, job_id, scope, question, selected_items, index, fingerprint, model, conversation, thinking_level, cancel):
+    def _work(self, job_id, scope, question, selected_items, index, fingerprint, model, conversation, thinking_level, cancel,
+              answer_excerpt=""):
         def progress(message):
             with self.lock:
                 if self.active == job_id:
@@ -277,10 +274,10 @@ class AnalysisApp:
             client.request_progress = request_progress
             client.cancel_event = cancel
             result = analyze({"run": selected}, client, prompt, self.max_calls, selected_items=selected_items,
-                             conversation=conversation)
+                             conversation=conversation, answer_excerpt=answer_excerpt)
             if cancel.is_set():
                 return
-            result["citation_targets"] = navigation_targets(index, result.pop("cited_records", []))
+            result["citation_targets"] = navigation_targets(index, result.pop("cited_records", []), result["analysis"])
             result.update(scope=scope, question=question, selected_items=selected_items, model=model, runs=[summary],
                           run_fingerprint=fingerprint, snapshot=index.snapshot,
                           request_budget=self.request_budget(result.get("api_calls", 0)),
@@ -288,13 +285,16 @@ class AnalysisApp:
                           disclaimer="LLM 분석은 검증 판정/증명이 아닙니다. 선택 범위 밖 실행 정보는 배경 문맥입니다.")
             if thinking_level is not None:
                 result["thinking_level"] = thinking_level
+            if answer_excerpt:
+                result["answer_excerpt"] = answer_excerpt
             result = safe_data(result)
             with self.lock:
                 if cancel.is_set():
                     return
                 self._save(result)
                 if self.identity == index.snapshot["identity"]:
-                    self.results[scope_key(scope)] = result
+                    if not answer_excerpt:
+                        self.results[scope_key(scope)] = result
                     if result["status"] in ("complete", "incomplete"):
                         self.conversation.remember(question, result["analysis"])
                 if len(self.results) > 50:
@@ -418,12 +418,18 @@ def make_server(app, port=0):
                     self.send(app.dashboard(), content_type="text/html; charset=utf-8")
                 else:
                     if app.root is None:
-                        self.send({"error": "File not found"}, 404)
-                        return
-                    assets = app.dashboard_path.parent
-                    file = (assets / path).resolve()
-                    if not file.is_relative_to(assets) or file.suffix.lower() not in {".html", ".png", ".js", ".css", ".svg", ".ico", ".ttf"}:
-                        raise PermissionError("File not allowed")
+                        directory, _, name = path.partition("/")
+                        if directory != WEB_FONT_DIRECTORY or name not in FONT_ASSETS[:2]:
+                            self.send({"error": "File not found"}, 404)
+                            return
+                        file = (FONT_DIRECTORY / name).resolve()
+                        if file.parent != FONT_DIRECTORY.resolve():
+                            raise PermissionError("File not allowed")
+                    else:
+                        assets = app.dashboard_path.parent
+                        file = (assets / path).resolve()
+                        if not file.is_relative_to(assets) or file.suffix.lower() not in {".html", ".png", ".js", ".css", ".svg", ".ico", ".ttf"}:
+                            raise PermissionError("File not allowed")
                     if not file.is_file():
                         self.send({"error": "File not found"}, 404)
                     else:

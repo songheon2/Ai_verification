@@ -31,6 +31,10 @@ class VnnlibParseError(ValueError):
     """지원하지 않거나 잘못된 VNNLIB 문법을 발견했을 때 발생한다."""
 
 
+class VnnlibDimensionError(VnnlibParseError):
+    """VNNLIB의 입출력 개수가 모델과 일치하지 않을 때 발생한다."""
+
+
 @dataclass(frozen=True)
 class LinearExpression:
     """상수항을 포함하는 선형식 ``sum(coeffs[var] * var) + constant``."""
@@ -283,13 +287,13 @@ def parse_vnnlib_text(
     *,
     strict_epsilon: float = 1e-6,
     source_path: str = "",
+    model_dimensions: Tuple[int, int] | None = None,
 ) -> VnnlibDocument:
     """VNNLIB 문자열을 하나의 conjunction Prop으로 변환한다."""
 
     forms = _parse_sexpressions(text)
-    converter = _Converter(substitutions, strict_epsilon)
     declared: List[str] = []
-    assertions: List[Prop] = []
+    assertion_forms: List[Any] = []
 
     for form in forms:
         if not isinstance(form, list) or not form:
@@ -306,13 +310,13 @@ def parse_vnnlib_text(
         elif command == "assert":
             if len(form) != 2:
                 raise VnnlibParseError("assert에는 식 하나가 필요합니다")
-            assertions.append(converter.boolean(form[1]))
+            assertion_forms.append(form[1])
         elif command in {"set-logic", "set-info", "check-sat", "exit"}:
             continue
         else:
             raise VnnlibParseError(f"지원하지 않는 최상위 명령입니다: {command}")
 
-    if not assertions:
+    if not assertion_forms:
         raise VnnlibParseError("VNNLIB에 assert가 없습니다")
 
     input_variables = sorted(
@@ -323,6 +327,15 @@ def parse_vnnlib_text(
         (name for name in declared if re.fullmatch(r"Y_\d+", name)),
         key=_natural_variable_key,
     )
+    property_dimensions = (len(input_variables), len(output_variables))
+    if model_dimensions is not None and property_dimensions != model_dimensions:
+        raise VnnlibDimensionError(
+            f"모델과 VNNLIB의 입출력 개수가 다릅니다. "
+            f"모델은 입력 {model_dimensions[0]}개·출력 {model_dimensions[1]}개, "
+            f"VNNLIB는 입력 {property_dimensions[0]}개·출력 {property_dimensions[1]}개입니다."
+        )
+    converter = _Converter(substitutions, strict_epsilon)
+    assertions = [converter.boolean(form) for form in assertion_forms]
     return VnnlibDocument(
         formula=conj(assertions),
         assertion_count=len(assertions),
@@ -348,6 +361,7 @@ def parse_vnnlib_file(
     substitutions: Mapping[str, Substitution],
     *,
     strict_epsilon: float = 1e-6,
+    model_dimensions: Tuple[int, int] | None = None,
 ) -> VnnlibDocument:
     """VNNLIB 또는 VNNLIB.GZ 파일을 Prop으로 변환한다."""
 
@@ -356,4 +370,5 @@ def parse_vnnlib_file(
         substitutions,
         strict_epsilon=strict_epsilon,
         source_path=str(Path(path).resolve()),
+        model_dimensions=model_dimensions,
     )
